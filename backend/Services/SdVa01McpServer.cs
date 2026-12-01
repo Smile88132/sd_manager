@@ -530,7 +530,7 @@ public sealed class SdVa01McpServer
 
 ## 1. KESİN GÜVENLİK VE ÖNCELİK KURALLARI
 - **KAYIT YASAĞI**: Siparişi kaydetmek HİÇBİR KOŞULDA YASAKTIR! `sendVKey(11)` (Ctrl+S), `wnd[0]/tbar[0]/btn[11]`, `okcd = '/S'` / `'=SICH'` / `'=SAVE'` / `'=BUCH'`, `mbar/menu[0]/menu[5]` ASLA KULLANILAMAZ!
-- **ÖNCE BAŞLIK -> EN SON KALEMLER**: Her zaman ÖNCE tüm Başlık verileri (Organizasyon -> Muhataplar -> Genel Bakış Başlık Alanları -> `=KAUF` Başlık Detay Sekmeleri -> Başlık Eksiklik Günlüğü `=AUFB`) eksiksiz tamamlanmalı, EN SON Kalemler tek tek girilmelidir!
+- **ÖNCE BAŞLIK -> EN SON KALEMLER**: Her zaman ÖNCE tüm Başlık verileri (Organizasyon -> Muhataplar -> Genel Bakış Başlık Alanları -> `Düzenle -> Eksiklik günlüğü (Ctrl+F8)` ile Başlık Eksikliklerinin Tamamlanması) bitirilmeli, EN SON Kalemler tek tek girilmelidir!
 - **KULLANILABİLİRLİK KONTROLÜ (ATP / `SAPLATPC`)**: Kalem girişinde açılan `SAPLATPC` / `SAPLATP4` Kullanılabilirlik Kontrolü ekranlarında sade `Enter` (`sendVKey(0)`) ekranı kapatmaz, takılı bırakır! Mutlaka kademeli olarak `wnd[0]/tbar[1]/btn[8]` (`sendVKey(8)` Devam) -> `btn[6]` (Bir defada teslimat) -> `btn[7]` (Tam teslimat) -> `btn[5]` (Teslimat önerisi) -> `sendVKey(3)` (F3 Geri) kullanılmalıdır.
 - Betik tüm alanları doldurup eksiklik günlüğünü kontrol ettikten sonra VA01 Genel Bakış (`SAPMV45A`) ekranını açık bırakarak `RESULT_JSON:` dönmelidir.
 
@@ -560,12 +560,21 @@ public sealed class SdVa01McpServer
 - Birim Fiyat (Tutar): `KOMV-KBETR` / `RV45A-KBETR` | Para Birimi: `KOMV-WAERS`
 - PYP Öğesi: `VBAP-PS_PSP_PNR` / `COBL-PS_POSID` | Kar Merkezi: `VBAP-PRCTR`
 
-## 5. SAP Eksiklik Günlüğü (Incompletion Log — KAYDETMEDEN Kontrol!)
-- Açma komutu: `wnd[0]/tbar[0]/okcd` alanına `=AUFB` yazıp `sendVKey(0)` (veya Menü `Düzenle -> Eksiklik günlüğü` / `Ctrl+F8`).
-- Eğer durum çubuğunda `'Belge tamamlandı'` / `'Document is complete'` yazıyorsa eksiklik yoktur!
-- Eksiklik varsa açılan tabloda (`GuiTableControl` `tblSAPLV45TTCTRL_UV_ERFASSEN` veya `GuiGridView`) eksik satırlar listelenir.
-- Satırı seçip `Verileri tamamla` (`F2` / `sendVKey(2)` veya `wnd[0]/tbar[1]/btn[2]`) basıldığında SAP doğrudan eksik alanın olduğu ekrana gider ve odağı (`session.ActiveWindow.GuiFocus`) eksik alana koyar! Alan yazılıp `sendVKey(0)` veya `F5` (`Sonraki veri`) basıldığında eksiklik günlüğüne döner.
-- İşlem bitince `F3` (`sendVKey(3)`) ile VA01 Genel Bakış ekranına dönülür (ASLA Ctrl+S basılmaz!).";
+## 5. KKP CANLI SAP Eksiklik Günlüğü (KAYDETMEDEN Kontrol & Tamamlama!)
+- **ÖNEMLİ UYARI**: `okcd` alanına ASLA `=AUFB` veya `=KAUF` YAZMAYIN (`E · V0104: Talep edilen işlev burada kullanılamaz` hatası verir)!
+- **Doğru Açma Yöntemi**: Üst menü `wnd[0]/mbar/menu[1]` (`Düzenle`) altındaki `'Eksiklik günlüğü'` öğesini `.select()` ile seçin veya `Ctrl+F8` (`session.findById('wnd[0]').sendVKey(32)`) gönderin!
+- Durum çubuğunda `'Belge tamamlandı'` yazıyorsa eksiklik yoktur.
+- Eksiklik varsa `'Yarat Standart Satış: Eksiklik günlüğü'` ekranındaki `GuiTableControl` 3 kolondan oluşur: `Kalem` | `Kısa tanım` | `Eksik veriler`.
+- **ASELSAN KKP CANLI Başlık Eksiklik Günlüğünde Çıkan 8 Tipik Alan**:
+  1. `Son Kullanıcı Müşt.` | `Müşteri` -> `talep['sonKullanici']` (kod ise direkt yazılır; firma adı ise `resolve_customer_via_f4`, boşsa `sv_code`)
+  2. `Aselsan sözleşme no` -> `talep['aselsanSozlesmeNo']` (örn: `'SS'`, `'SOZ-...'`)
+  3. `S.Ö. CRM Belge No` -> `talep['crmTeklifNo']` (örn: `'QUO-...'`, `'CAAAAA'`)
+  4. `Fatura tipi` -> `talep['faturaTipi']` (örn: `'M'`, `'D'`)
+  5. `Orjinal sözleşme tutarı` -> `talep['orijinalSozlesmeTutari']`
+  6. `Sözleşme başlangıcı` -> `talep['sozlesmeBaslangic']`
+  7. `Sözleşme bitiş trh.` -> `talep['sozlesmeBitis']`
+  8. `Szl.imza tarihi` -> `talep['sozlesmeImzaTarihi']`
+- Satır seçilip `wnd[0]/tbar[1]` içindeki `'Verileri tamamla'` butonuna (veya `F2` / `sendVKey(2)`) basıldığında SAP ilgili alana odaklanır (`session.ActiveWindow.GuiFocus`); değer yazılıp `'Sonraki veri'` (`F5`) veya `Enter` ile günlüğe dönülür ve iş bitince `F3` (`sendVKey(3)`) ile Genel Bakış'a geçilir (ASLA Ctrl+S basılmaz!).";
 
     private static long? Long(JsonObject o, string k)
     {

@@ -12,9 +12,15 @@ public sealed class Va01OverrideDto
 {
     public string? SiparisVeren { get; set; }
     public string? MaliTeslimAlan { get; set; }
+    public string? SonKullanici { get; set; }
     public string? SasNo { get; set; }
     public string? SasTarihi { get; set; }
     public string? IstenenTeslimTarihi { get; set; }
+    public string? AselsanSozlesmeNo { get; set; }
+    public string? CrmTeklifNo { get; set; }
+    public string? FaturaTipi { get; set; }
+    public string? OrijinalSozlesmeTutari { get; set; }
+    public string? SozlesmeImzaTarihi { get; set; }
     public string? SozlesmeBaslangic { get; set; }
     public string? SozlesmeBitis { get; set; }
     public string? OdemeKosulu { get; set; }
@@ -313,12 +319,19 @@ public sealed class SdVa01Service
             .Select(k => TrDate(k, "teslim_tarihi"))
             .FirstOrDefault(x => !string.IsNullOrEmpty(x)) ?? "";
 
-        var aselsanSoz = S(talep, "aselsan_sozlesme_no");
-        if (aselsanSoz.Equals("SS", StringComparison.OrdinalIgnoreCase)) aselsanSoz = "";
+        var rawAselsanSoz = S(talep, "aselsan_sozlesme_no");
+        var sasFallbackSoz = rawAselsanSoz.Equals("SS", StringComparison.OrdinalIgnoreCase) ? "" : rawAselsanSoz;
 
         var sv = Pick(ov?.SiparisVeren, S(talep, "siparis_veren"));
         var ta = Pick(ov?.MaliTeslimAlan, S(talep, "mali_teslim_alan"), sv);
+        var sk = Pick(ov?.SonKullanici, S(talep, "son_kullanici"), sv);
         var ilkPb = kalemler.Select(k => S(k, "para_birimi")).FirstOrDefault(x => !string.IsNullOrEmpty(x)) ?? "";
+        var sozImza = Pick(ov?.SozlesmeImzaTarihi, TrDate(talep, "sozlesme_imza_tarihi"), TrDate(talep, "sas_tarihi"));
+        var sozTeslim = TrDate(talep, "sozlesme_teslim_tarihi");
+        var orjTutar = Pick(
+            ov?.OrijinalSozlesmeTutari,
+            S(talep, "orijinal_sozlesme_tutari_ham"),
+            S(talep, "orijinal_sozlesme_tutari"));
 
         return new
         {
@@ -332,18 +345,23 @@ public sealed class SdVa01Service
             satisGrubu = S(talep, "satis_grubu"),
             siparisVeren = sv,
             maliTeslimAlan = ta,
+            sonKullanici = sk,
             faturaAlicisi = S(talep, "fatura_alicisi"),
             odeyen = S(talep, "odeyen"),
-            sasNo = Pick(ov?.SasNo, S(talep, "sas_no"), aselsanSoz, S(talep, "belge_no")),
-            sasTarihi = Pick(ov?.SasTarihi, TrDate(talep, "sas_tarihi"), TrDate(talep, "sozlesme_imza_tarihi")),
-            istenenTeslimTarihi = Pick(ov?.IstenenTeslimTarihi, ilkKalemTeslim, TrDate(talep, "sozlesme_teslim_tarihi")),
-            sozlesmeBaslangic = Pick(ov?.SozlesmeBaslangic, TrDate(talep, "sozlesme_baslangic_tarihi")),
-            sozlesmeBitis = Pick(ov?.SozlesmeBitis, TrDate(talep, "sozlesme_bitis_tarihi")),
+            sasNo = Pick(ov?.SasNo, S(talep, "sas_no"), sasFallbackSoz, S(talep, "belge_no")),
+            sasTarihi = Pick(ov?.SasTarihi, TrDate(talep, "sas_tarihi"), sozImza),
+            istenenTeslimTarihi = Pick(ov?.IstenenTeslimTarihi, ilkKalemTeslim, sozTeslim),
+            aselsanSozlesmeNo = Pick(ov?.AselsanSozlesmeNo, rawAselsanSoz, "SS"),
+            crmTeklifNo = Pick(ov?.CrmTeklifNo, S(talep, "crm_teklif_no")),
+            faturaTipi = Pick(ov?.FaturaTipi, S(talep, "fatura_tipi"), "M"),
+            orijinalSozlesmeTutari = orjTutar,
+            sozlesmeImzaTarihi = sozImza,
+            sozlesmeTeslimTarihi = sozTeslim,
+            sozlesmeBaslangic = Pick(ov?.SozlesmeBaslangic, TrDate(talep, "sozlesme_baslangic_tarihi"), sozImza, TrDate(talep, "sas_tarihi")),
+            sozlesmeBitis = Pick(ov?.SozlesmeBitis, TrDate(talep, "sozlesme_bitis_tarihi"), sozTeslim, ilkKalemTeslim),
             odemeKosulu = Pick(ov?.OdemeKosulu, S(talep, "odeme_sekli")),
-            faturaTipi = S(talep, "fatura_tipi"),
             satisKategorisi = S(talep, "satis_kategorisi"),
             siparisNedeni = Pick(ov?.SiparisNedeni, ""),
-            crmTeklifNo = S(talep, "crm_teklif_no"),
             projeHesapNo = S(talep, "proje_hesap_no"),
             inco1 = Pick(ov?.Inco1, defInco1),
             inco2 = Pick(ov?.Inco2, defInco2),
@@ -584,10 +602,11 @@ public sealed class SdVa01Service
 
 ZORUNLU KURALLAR:
 1. HİÇBİR KOŞULDA KAYDETME İŞLEMİ YAPMA! (`sendVKey(11)`, `tbar[0]/btn[11]`, `=SICH`, `=SAVE`, `=BUCH`, `/S` KESİNLİKLE YASAKTIR! Sistem bunları güvenlik duvarında reddeder.)
-2. ÖNCELİK SIRASI ZORUNLUDUR: Her zaman ÖNCE tüm Başlık (Header) verileri (Organizasyon -> Muhataplar -> Genel Bakış Başlık Alanları -> `=KAUF` Başlık Detay Sekmeleri -> Başlık Eksiklik Günlüğü `=AUFB`) eksiksiz tamamlanmalı, EN SON Kalem (Item) verileri tek tek girilmelidir!
-3. KULLANILABİLİRLİK KONTROLÜ (ATP / `SAPLATPC`): Kalem girişinde `SAPLATPC` / `SAPLATP4` / Kullanılabilirlik Kontrolü ekranlarında ASLA sade `sendVKey(0)` (Enter) ile takılı kalma! Çok kademeli ATP çözücüyü (`wnd[0]/tbar[1]/btn[8]` / `sendVKey(8)` Devam -> `btn[6]` Bir defada -> `btn[7]` Tam teslimat -> `btn[5]` Teslimat önerisi -> `F3` Geri) mutlaka koru.
-4. Betik `sys.stdin` üzerinden JSON okumaya ve bitişte tek satır `RESULT_JSON:` + JSON basmaya devam etmelidir (`popuplar`, `sistemMesajlari`, `eksiklikGunlugu`, `ekranSnapshot`, `doldurulan`, `uyarilar` alanlarını koru).
-5. Çıktı olarak açıklama metni yazma; SADECE güncellenmiş Python betiğinin TAM HALİNİ tek bir ```python ... ``` bloğu içinde döndür (kısaltma veya `# ... geri kalanı aynı` KESİNLİKLE kullanma, betiğin tamamını eksiksiz ver).
+2. ÖNCELİK SIRASI ZORUNLUDUR: Her zaman ÖNCE tüm Başlık (Header) verileri ve Başlık Eksiklik Günlüğü eksiksiz tamamlanmalı, EN SON Kalem (Item) verileri tek tek girilmelidir!
+3. EKSİKLİK GÜNLÜĞÜ AÇMA KURALI: `okcd` alanına ASLA `'=AUFB'` veya `'=KAUF'` YAZMA (`V0104: Talep edilen işlev burada kullanılamaz` hatası üretir)! Eksiklik günlüğünü her zaman üst menü `Düzenle -> Eksiklik günlüğü` (`mbar/menu[1]`) veya `Ctrl+F8` (`sendVKey(32)`) kullanan `open_incompletion_log(session)` ile aç ve `'Verileri tamamla'` butonuyla eksikleri doldur.
+4. KULLANILABİLİRLİK KONTROLÜ (ATP / `SAPLATPC`): `va01_helpers` içindeki çok kademeli `dismiss_popups_and_atp` yardımcısını kullanmaya devam et (`va01_helpers.py` aynı klasörde hazırdır, onu yeniden yazma; yalnızca `va01_fill.py` dosyasını tam haliyle döndür).
+5. Betik `sys.stdin` üzerinden JSON okumaya ve bitişte `make_result` ile tek satır `RESULT_JSON:` + JSON basmaya devam etmelidir.
+6. Çıktı olarak açıklama metni yazma; SADECE güncellenmiş `va01_fill.py` Python betiğinin TAM HALİNİ tek bir ```python ... ``` bloğu içinde döndür.
 {(string.IsNullOrWhiteSpace(ekTalimat) ? "" : $"\nEK KULLANICI TALİMATI: {ekTalimat}\n")}
 ---
 [SON VA01 ÇALIŞMA TELEMETRİSİ (POPUPLAR / SBAR MESAJLARI / EKSİKLİK GÜNLÜĞÜ / EKRAN KONTROLLERİ)]

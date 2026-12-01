@@ -37,9 +37,15 @@ const TALEP_ALANLARI = [
 const BOS_VA01 = {
   siparisVeren: '',
   maliTeslimAlan: '',
+  sonKullanici: '',
   sasNo: '',
   sasTarihi: '',
   istenenTeslimTarihi: '',
+  aselsanSozlesmeNo: 'SS',
+  crmTeklifNo: '',
+  faturaTipi: 'M',
+  orijinalSozlesmeTutari: '',
+  sozlesmeImzaTarihi: '',
   sozlesmeBaslangic: '',
   sozlesmeBitis: '',
   odemeKosulu: '',
@@ -604,7 +610,7 @@ function Va01TelemetriRaporu({ sonuc }) {
       </div>
 
       {/* Çoklu Deneme & Self-Healing Zaman Çizelgesi */}
-      {denemeler.length > 1 && (
+      {(denemeler.length > 1 || denemeler.some((d) => d.aiNotu)) && (
         <div className="panel" style={{ margin: 0, padding: 12, background: '#f8fafc' }}>
           <div style={{ fontWeight: 700, marginBottom: 6 }}>🔄 Otomatik Hata Giderme & Tekrar Deneme Süreci ({denemeler.length} Deneme)</div>
           <div style={{ display: 'grid', gap: 6 }}>
@@ -621,11 +627,11 @@ function Va01TelemetriRaporu({ sonuc }) {
         </div>
       )}
 
-      {/* SAP Eksiklik Günlüğü (=AUFB) */}
+      {/* SAP Eksiklik Günlüğü (Düzenle -> Eksiklik günlüğü / Ctrl+F8) */}
       {(eksiklik?.kontrolEdildi || kalanEksikler.length > 0 || otomatikGiderilen.length > 0) && (
         <div className="panel" style={{ margin: 0 }}>
           <div className="panel-head" style={{ background: kalanEksikler.length > 0 ? '#fffbeb' : '#ecfdf5' }}>
-            <h2>📋 SAP VA01 Eksiklik Günlüğü (=AUFB) Raporu</h2>
+            <h2>📋 SAP VA01 Eksiklik Günlüğü (Ctrl+F8) Raporu</h2>
             <div style={{ display: 'flex', gap: 6 }}>
               {eksiklik?.belgeTam && <span className="badge green">✓ SAP Belgesi Eksiksiz</span>}
               {otomatikGiderilen.length > 0 && <span className="badge blue">✓ Otomatik Tamamlanan: {otomatikGiderilen.length}</span>}
@@ -694,7 +700,7 @@ function Va01TelemetriRaporu({ sonuc }) {
                       [{p.pencere || 'wnd[1]'}] {p.baslik || 'SAP Penceresi'}{' '}
                       <small className="muted">({p.adim || '-'} · {p.aksiyon || 'Enter'})</small>
                     </div>
-                    {p.metin && <div style={{ color: '#334155', marginTop: 2 }}>{p.metin}</div>}
+                    {(p.metin || p.icerik) && <div style={{ color: '#334155', marginTop: 2 }}>{p.metin || p.icerik}</div>}
                   </div>
                 ))}
               </div>
@@ -715,7 +721,7 @@ function Va01TelemetriRaporu({ sonuc }) {
                   return (
                     <div key={i} style={{ fontSize: 12, padding: '6px 8px', background: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
                       <span className={`badge ${cls}`} style={{ marginRight: 6 }}>{tip}{m.kod ? ` · ${m.kod}` : ''}</span>
-                      <b>{m.adim || '-'}:</b> {m.metin}
+                      <b>{m.adim || '-'}:</b> {m.metin || m.mesaj || m.icerik || ''}
                     </div>
                   );
                 })}
@@ -784,9 +790,15 @@ function TalepDetay({ surecNo, health, onClose, onRefresh, onOpenSettings }) {
           setVa01Form({
             siparisVeren: v.siparisVeren || '',
             maliTeslimAlan: v.maliTeslimAlan || '',
+            sonKullanici: v.sonKullanici || v.siparisVeren || '',
             sasNo: v.sasNo || '',
             sasTarihi: v.sasTarihi || '',
             istenenTeslimTarihi: v.istenenTeslimTarihi || '',
+            aselsanSozlesmeNo: v.aselsanSozlesmeNo || 'SS',
+            crmTeklifNo: v.crmTeklifNo || '',
+            faturaTipi: v.faturaTipi || 'M',
+            orijinalSozlesmeTutari: v.orijinalSozlesmeTutari || '',
+            sozlesmeImzaTarihi: v.sozlesmeImzaTarihi || '',
             sozlesmeBaslangic: v.sozlesmeBaslangic || '',
             sozlesmeBitis: v.sozlesmeBitis || '',
             odemeKosulu: v.odemeKosulu || '',
@@ -1416,13 +1428,13 @@ function TalepDetay({ surecNo, health, onClose, onRefresh, onOpenSettings }) {
                     <div className="rule-item" style={{ borderLeftColor: svBos ? '#e11d48' : '#0284c7', background: svBos ? '#fff1f2' : '#f0f9ff', marginBottom: 4 }}>
                       <h4>{svBos ? '⚠ Sipariş Veren Zorunludur!' : '✓ Önce Tüm Başlık Verileri → En Son Kalemler & Otomatik ATP Çözücü'}</h4>
                       <p>
-                        <b>1) Önce Başlık:</b> Muhataplar (kod veya F4 <code>Ad</code> araması), SAS, tarihler, para birimi, sözleşme, ödeme koşulu, Incoterms, Başlık Detay sekmeleri (<code>=KAUF</code>) ve <b>Başlık Eksiklik Günlüğü</b> (<code>=AUFB</code>) eksiksiz tamamlanır.{' '}
-                        <b>2) En Son Kalemler:</b> Kalemler tek tek boş satır bulunarak girilir; kalemlerde çıkan <b>Kullanılabilirlik Kontrolü (ATP / SAPLATPC)</b> ekranları çok kademeli (<code>Devam F8</code> / <code>Bir Defada</code> / <code>Tam Teslimat</code> / <code>Geri F3</code>) olarak takılmadan geçilir.
+                        <b>1) Önce Başlık + Eksiklik Günlüğü (Ctrl+F8):</b> Muhataplar, SAS, tarihler, ödeme koşulu, Incoterms girildikten hemen sonra <code>Düzenle → Eksiklik günlüğü (Ctrl+F8)</code> açılıp <b>Son Kullanıcı Müşt.</b>, <b>Aselsan sözleşme no</b>, <b>S.Ö. CRM Belge No</b>, <b>Fatura tipi</b>, <b>Orjinal sözleşme tutarı</b>, <b>Sözleşme başlangıcı / bitişi</b> ve <b>Szl.imza tarihi</b> <code>Verileri tamamla</code> ile doldurulur.{' '}
+                        <b>2) En Son Kalemler:</b> Kalemler tek tek girilir ve <b>Kullanılabilirlik Kontrolü (ATP / SAPLATPC)</b> ekranları otomatik geçilir.
                       </p>
                     </div>
                   </div>
 
-                  {/* Bölüm A: Zorunlu Muhatap & Başlık Tarihleri */}
+                  {/* Bölüm A: Zorunlu Muhatap, Sözleşme/CRM (Eksiklik Günlüğü) & Başlık Tarihleri */}
                   <div className="form-grid">
                     <label>
                       <span style={{ color: svBos ? '#be123c' : undefined }}>* Sipariş Veren (Müşteri Kodu veya Adı)</span>
@@ -1434,10 +1446,11 @@ function TalepDetay({ surecNo, health, onClose, onRefresh, onOpenSettings }) {
                             ...p,
                             siparisVeren: v,
                             maliTeslimAlan: !p.maliTeslimAlan || p.maliTeslimAlan === p.siparisVeren ? v : p.maliTeslimAlan,
+                            sonKullanici: !p.sonKullanici || p.sonKullanici === p.siparisVeren ? v : p.sonKullanici,
                           }));
                         }}
                         style={svBos ? { borderColor: '#e11d48', background: '#fff1f2' } : undefined}
-                        placeholder="Örn: 601607 veya Elegancia Electromechanical"
+                        placeholder="Örn: 402502 veya KEMER MEDICAL CENTER"
                       />
                     </label>
 
@@ -1457,6 +1470,45 @@ function TalepDetay({ surecNo, health, onClose, onRefresh, onOpenSettings }) {
                         onChange={(e) => setF('maliTeslimAlan', e.target.value)}
                         placeholder="Boşsa Sipariş Veren ile aynı girilir"
                       />
+                    </label>
+
+                    <label>
+                      <span style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span>Son Kullanıcı Müşt. (Eksiklik Günlüğü)</span>
+                        <a
+                          href="#ayni-sk"
+                          onClick={(e) => { e.preventDefault(); setF('sonKullanici', va01Form.siparisVeren); }}
+                          style={{ fontSize: 11, color: '#4338ca' }}
+                        >
+                          Sipariş Veren ile Aynı
+                        </a>
+                      </span>
+                      <input
+                        value={va01Form.sonKullanici}
+                        onChange={(e) => setF('sonKullanici', e.target.value)}
+                        placeholder="Kod veya Ad (Boşsa Sipariş Veren kodu kullanılır)"
+                      />
+                    </label>
+
+                    <label>
+                      Aselsan Sözleşme No & Fatura Tipi (Eksiklik Günlüğü)
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <input style={{ width: '68%' }} value={va01Form.aselsanSozlesmeNo} onChange={(e) => setF('aselsanSozlesmeNo', e.target.value)} placeholder="SS / SOZ-..." />
+                        <input style={{ width: '32%' }} value={va01Form.faturaTipi} onChange={(e) => setF('faturaTipi', e.target.value)} placeholder="M / D" />
+                      </div>
+                    </label>
+
+                    <label>
+                      S.Ö. CRM Belge No & Orjinal Sözleşme Tutarı
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <input style={{ width: '58%' }} value={va01Form.crmTeklifNo} onChange={(e) => setF('crmTeklifNo', e.target.value)} placeholder="QUO-... / CAAAAA" />
+                        <input style={{ width: '42%' }} value={va01Form.orijinalSozlesmeTutari} onChange={(e) => setF('orijinalSozlesmeTutari', e.target.value)} placeholder="Orj. Tutar" />
+                      </div>
+                    </label>
+
+                    <label>
+                      Szl. İmza Tarihi (Eksiklik Günlüğü - gg.aa.yyyy)
+                      <input value={va01Form.sozlesmeImzaTarihi} onChange={(e) => setF('sozlesmeImzaTarihi', e.target.value)} placeholder="Örn: 10.11.2026" />
                     </label>
 
                     <label>
@@ -1532,7 +1584,7 @@ function TalepDetay({ surecNo, health, onClose, onRefresh, onOpenSettings }) {
                     <label style={{ justifyContent: 'center' }}>
                       <span style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontWeight: 600, color: '#0f172a' }}>
                         <input type="checkbox" checked={checkIncompletionLog} onChange={(e) => setCheckIncompletionLog(e.target.checked)} />
-                        📋 SAP Eksiklik Günlüğünü (=AUFB) kontrol et & tamamla
+                        📋 SAP Eksiklik Günlüğünü (Ctrl+F8) kontrol et & tamamla
                       </span>
                     </label>
 
