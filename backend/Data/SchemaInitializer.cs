@@ -147,6 +147,29 @@ CREATE TABLE IF NOT EXISTS sd.ai_analiz_log (
     olusturuldu             TIMESTAMP NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS ix_sd_ai_analiz_surec ON sd.ai_analiz_log (surec_no, id DESC);
+
+-- SAP VA01 çalışma, popup/sistem mesajı, eksiklik günlüğü ve AI betik düzeltme (self-healing) geçmişi
+CREATE TABLE IF NOT EXISTS sd.va01_calisma_log (
+    id                      BIGSERIAL PRIMARY KEY,
+    surec_no                BIGINT NOT NULL,
+    deneme_no               INT NOT NULL DEFAULT 1,
+    basarili                BOOLEAN NOT NULL DEFAULT FALSE,
+    hata_kodu               VARCHAR(60),
+    mesaj                   TEXT,
+    sap_durum_cubugu        TEXT,
+    doldurulan              JSONB,
+    uyarilar                JSONB,
+    popuplar                JSONB,
+    sistem_mesajlari        JSONB,
+    eksiklik_gunlugu        JSONB,
+    ekran_snapshot          JSONB,
+    python_hatasi           TEXT,
+    ai_duzeltme_yapildi     BOOLEAN NOT NULL DEFAULT FALSE,
+    ai_model                VARCHAR(160),
+    betik_yedek_yolu        TEXT,
+    olusturuldu             TIMESTAMP NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_sd_va01_calisma_surec ON sd.va01_calisma_log (surec_no, id DESC);
 ";
 
     public static async Task EnsureAsync(string connectionString, ILogger logger)

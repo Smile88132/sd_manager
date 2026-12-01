@@ -118,19 +118,32 @@ public sealed class EnvConfig
     public string AiApiKey => Get("AI_API_KEY", "");
     public string AiModel => Get("AI_MODEL", "");
 
-    // --- MCP Sunucusu (LLM Suite Flow 'MCP Tools' bileşeninin bağlanacağı bağımsız port) ---
+    // --- 1. MCP Sunucusu (SD DataFrame & Analiz — varsayılan MCP_PORT=5101 veya 5001) ---
     public int McpPort => GetInt("MCP_PORT", 5101);
     public string McpApiKey => Get("MCP_API_KEY", "");
     public string McpPublicUrl => Get("MCP_PUBLIC_URL", "");
     public bool McpSqlEnabled => !Get("MCP_SQL_ENABLED", "true").Equals("false", StringComparison.OrdinalIgnoreCase);
 
-    // --- ASELSAN LLM Suite Flow (Langflow) ---
+    // --- 2. MCP Sunucusu (VA01 Eksiklik Günlüğü & Betik Düzeltme — her zaman varsayılan olarak MCP_PORT + 1, örn: 5001->5002 / 5101->5102) ---
+    public int Va01McpPort => GetInt("VA01_MCP_PORT", McpPort + 1);
+    public string Va01McpPublicUrl => Get("VA01_MCP_PUBLIC_URL", "");
+
+    // --- 1. ASELSAN LLM Suite Flow (SD Yorum & Analiz Akışı) ---
     public string LlmSuiteBaseUrl => Get("LLMSUITE_BASE_URL", "https://llmsuiteflow.aiplatform.aselsan.com.tr");
     public string LlmSuiteFlowId => Get("LLMSUITE_FLOW_ID", "");
     public string LlmSuiteApiKey => Get("LLMSUITE_API_KEY", "");
     public int LlmSuiteTimeoutSec => GetInt("LLMSUITE_TIMEOUT_SEC", 300);
     public string LlmSuiteChatInputId => Get("LLMSUITE_CHAT_INPUT_ID", "");
     public bool LlmSuiteSslDogrula => !Get("LLMSUITE_SSL_DOGRULA", "true").Equals("false", StringComparison.OrdinalIgnoreCase);
+
+    // --- 2. ASELSAN LLM Suite Flow (VA01 Kod Betiği Düzeltme & Eksiklik Giderme Akışı — Ayrı Flow ID ve Ayrı API Key!) ---
+    public string Va01FlowBaseUrl => Get("VA01_FLOW_BASE_URL", LlmSuiteBaseUrl);
+    public string Va01FlowId => Get("VA01_FLOW_ID", "");
+    public string Va01FlowApiKey => Get("VA01_FLOW_API_KEY", "");
+    public int Va01FlowTimeoutSec => GetInt("VA01_FLOW_TIMEOUT_SEC", 300);
+    public string Va01FlowChatInputId => Get("VA01_FLOW_CHAT_INPUT_ID", "");
+    public bool Va01OtoDuzeltAktif => !Get("VA01_OTO_DUZELT_AKTIF", "true").Equals("false", StringComparison.OrdinalIgnoreCase);
+    public int Va01OtoDuzeltMaxDeneme => Math.Clamp(GetInt("VA01_OTO_DUZELT_MAX_DENEME", 2), 1, 5);
 
     private static readonly object WriteLock = new();
 

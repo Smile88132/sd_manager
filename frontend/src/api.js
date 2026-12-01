@@ -81,6 +81,23 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, argumentsJson: JSON.stringify(argumentsObj) }),
     }),
+  // 2. VA01 Kod Düzeltme Flow + 2. Bağımsız MCP (+1 Port) + Betik Yönetimi
+  va01FlowTest: () => request('/va01-flow/test', { method: 'POST' }),
+  va01McpAracDene: (name, argumentsObj = {}) =>
+    request('/va01-mcp/arac-dene', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, argumentsJson: JSON.stringify(argumentsObj) }),
+    }),
+  va01Betik: () => request('/va01/betik'),
+  va01BetikSifirla: () => request('/va01/betik/sifirla', { method: 'POST' }),
+  va01AiOnar: (surecNo, body = {}) =>
+    request(`/talepler/${surecNo}/va01-ai-onar`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+    }),
+  va01Loglar: (surecNo) => request(`/talepler/${surecNo}/va01-loglar`),
   importKlasor: () => request('/import/klasor', { method: 'POST' }),
   importYukle: (files) => {
     const fd = new FormData();

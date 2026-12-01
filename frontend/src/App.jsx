@@ -50,6 +50,7 @@ const BOS_VA01 = {
   dagitimKanali: '',
   bolum: '10',
   uretimYeri: '',
+  siparisNedeni: '',
   zorlaKalemTipi: false,
 };
 
@@ -71,14 +72,26 @@ function LlmSuiteMcpModal({ onClose, onSaved }) {
     timeoutSec: 300,
     chatInputId: '',
     sslDogrula: true,
+    va01FlowBaseUrl: 'https://llmsuiteflow.aiplatform.aselsan.com.tr',
+    va01FlowId: '',
+    va01FlowApiKey: '',
+    va01FlowTimeoutSec: 300,
+    va01FlowChatInputId: '',
+    va01OtoDuzeltAktif: true,
+    va01OtoDuzeltMaxDeneme: 2,
+    mcpPort: 5101,
+    va01McpPort: 5102,
     aiApiUrl: 'https://api.aselixai.aselsan.com.tr/v1',
     aiApiKey: '',
     aiModel: 'Qwen3-Next-80B-A3B-Instruct',
     mcpPublicUrl: '',
+    va01McpPublicUrl: '',
   });
   const [modeller, setModeller] = useState(ASELIXAI_MODELLER);
   const [testSonuc, setTestSonuc] = useState(null);
+  const [va01TestSonuc, setVa01TestSonuc] = useState(null);
   const [mcpOnizleme, setMcpOnizleme] = useState('');
+  const [va01McpOnizleme, setVa01McpOnizleme] = useState('');
   const [ornekSurec, setOrnekSurec] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -86,6 +99,7 @@ function LlmSuiteMcpModal({ onClose, onSaved }) {
     api.llmSuiteDurum()
       .then((d) => {
         setDurum(d);
+        const bazMcp = d.portlar?.mcpPort || d.mcp?.port || 5101;
         setForm({
           baseUrl: d.llmSuite?.baseUrl || 'https://llmsuiteflow.aiplatform.aselsan.com.tr',
           flowId: d.llmSuite?.flowId || '',
@@ -93,10 +107,20 @@ function LlmSuiteMcpModal({ onClose, onSaved }) {
           timeoutSec: d.llmSuite?.timeoutSec || 300,
           chatInputId: d.llmSuite?.chatInputId || '',
           sslDogrula: d.llmSuite?.sslDogrula ?? true,
+          va01FlowBaseUrl: d.va01Flow?.baseUrl || d.llmSuite?.baseUrl || 'https://llmsuiteflow.aiplatform.aselsan.com.tr',
+          va01FlowId: d.va01Flow?.flowId || '',
+          va01FlowApiKey: d.va01Flow?.apiKeyMaskeli || '',
+          va01FlowTimeoutSec: d.va01Flow?.timeoutSec || 300,
+          va01FlowChatInputId: d.va01Flow?.chatInputId || '',
+          va01OtoDuzeltAktif: d.va01Flow?.otoDuzeltAktif ?? true,
+          va01OtoDuzeltMaxDeneme: d.va01Flow?.otoDuzeltMaxDeneme || 2,
+          mcpPort: bazMcp,
+          va01McpPort: d.portlar?.va01McpPort || d.va01Mcp?.port || bazMcp + 1,
           aiApiUrl: d.direktAi?.apiUrl || 'https://api.aselixai.aselsan.com.tr/v1',
           aiApiKey: d.direktAi?.apiKeyMaskeli || '',
           aiModel: d.direktAi?.model || 'Qwen3-Next-80B-A3B-Instruct',
           mcpPublicUrl: '',
+          va01McpPublicUrl: '',
         });
       })
       .catch((e) => toast.error(e.message));
@@ -104,13 +128,19 @@ function LlmSuiteMcpModal({ onClose, onSaved }) {
 
   const setF = (k, v) => setForm((p) => ({ ...p, [k]: v }));
 
+  const hazirlaPayload = () => ({
+    ...form,
+    timeoutSec: Number(form.timeoutSec) || 300,
+    va01FlowTimeoutSec: Number(form.va01FlowTimeoutSec) || 300,
+    va01OtoDuzeltMaxDeneme: Number(form.va01OtoDuzeltMaxDeneme) || 2,
+    mcpPort: Number(form.mcpPort) || 5101,
+    va01McpPort: Number(form.va01McpPort) || (Number(form.mcpPort) || 5101) + 1,
+  });
+
   const kaydet = async () => {
     setBusy(true);
     try {
-      const r = await api.llmSuiteAyarlarKaydet({
-        ...form,
-        timeoutSec: Number(form.timeoutSec) || 300,
-      });
+      const r = await api.llmSuiteAyarlarKaydet(hazirlaPayload());
       toast.success(r.mesaj || 'Ayarlar kaydedildi.');
       const guncel = await api.llmSuiteDurum();
       setDurum(guncel);
@@ -126,13 +156,35 @@ function LlmSuiteMcpModal({ onClose, onSaved }) {
     setBusy(true);
     setTestSonuc(null);
     try {
-      await api.llmSuiteAyarlarKaydet({ ...form, timeoutSec: Number(form.timeoutSec) || 300 });
+      await api.llmSuiteAyarlarKaydet(hazirlaPayload());
       const r = await api.llmSuiteTest();
       setTestSonuc({ ok: true, metin: r.yanit || 'Bağlantı başarılı!', sureMs: r.sureMs });
-      toast.success('ASELSAN LLM Suite Flow bağlantısı başarılı!');
+      toast.success('1. LLM Suite Flow (SD Analiz) bağlantısı başarılı!');
       onSaved?.();
     } catch (e) {
       setTestSonuc({ ok: false, metin: e.message });
+      toast.error(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const va01FlowBaglantiTest = async () => {
+    setBusy(true);
+    setVa01TestSonuc(null);
+    try {
+      await api.llmSuiteAyarlarKaydet(hazirlaPayload());
+      const r = await api.va01FlowTest();
+      setVa01TestSonuc({
+        ok: true,
+        metin: r.cikarilanKod || r.yanit || 'Bağlantı başarılı!',
+        sureMs: r.sureMs,
+        model: r.model,
+      });
+      toast.success('2. VA01 Kod Düzeltme Flow bağlantısı başarılı!');
+      onSaved?.();
+    } catch (e) {
+      setVa01TestSonuc({ ok: false, metin: e.message });
       toast.error(e.message);
     } finally {
       setBusy(false);
@@ -169,57 +221,111 @@ function LlmSuiteMcpModal({ onClose, onSaved }) {
     }
   };
 
+  const va01McpDene = async (aracAdi) => {
+    setBusy(true);
+    try {
+      const args = aracAdi === 'va01_talep_payload_getir' || aracAdi === 'va01_son_calisma_logu'
+        ? (ornekSurec ? { surec_no: Number(ornekSurec) } : {})
+        : {};
+      const r = await api.va01McpAracDene(aracAdi, args);
+      setVa01McpOnizleme(r.metin || '');
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const kopyala = (txt, baslik = 'Kopyalandı') => {
     navigator.clipboard.writeText(txt || '');
     toast.success(baslik);
   };
 
   const mcp = durum?.mcp;
+  const va01Mcp = durum?.va01Mcp;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="panel-head" style={{ borderRadius: 8, marginBottom: 12, background: '#fff' }}>
           <div>
-            <h2 style={{ fontSize: 15 }}>⚙ ASELSAN LLM Suite Flow & Bağımsız MCP Sunucusu Ayarları</h2>
-            <span className="muted">MCP sunucusu start.bat ile ayrı portta otomatik çalışır; LLM Suite Flow içindeki MCP Tools bileşeninden bağlanır.</span>
+            <h2 style={{ fontSize: 15 }}>⚙ Çift ASELSAN LLM Suite Flow & Çift Bağımsız MCP Sunucusu (+1 Port) Ayarları</h2>
+            <span className="muted">
+              1. MCP (:{mcp?.port || form.mcpPort}) SD Analiz akışına, 2. MCP (+1 → :{va01Mcp?.port || form.va01McpPort}) VA01 Eksiklik Günlüğü & Python Kod Düzeltme akışına hizmet verir.
+            </span>
           </div>
           <button className="btn" onClick={onClose}>Kapat ✕</button>
         </div>
 
-        {/* 1. Bağımsız MCP Sunucu Bilgileri */}
+        {/* Port Eşleşmesi Özeti (Örn: 5001 -> 5002 veya 5101 -> 5102) */}
+        <div className="panel" style={{ padding: '10px 14px' }}>
+          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ fontSize: 12.5 }}>
+              <b>🔌 Bağımsız MCP Port Çifti (+1 Kuralı):</b>{' '}
+              <span className="muted">İlk MCP portuna otomatik +1 eklenerek 2. VA01 MCP portu oluşturulur (örn: 5001 → 5002).</span>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                <b>1. MCP Port:</b>
+                <input
+                  type="number"
+                  style={{ width: 86 }}
+                  value={form.mcpPort}
+                  onChange={(e) => {
+                    const p = Number(e.target.value) || 5001;
+                    setForm((prev) => ({ ...prev, mcpPort: p, va01McpPort: p + 1 }));
+                  }}
+                />
+              </label>
+              <span>→</span>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                <b>2. VA01 MCP (+1):</b>
+                <input
+                  type="number"
+                  style={{ width: 86 }}
+                  value={form.va01McpPort}
+                  onChange={(e) => setF('va01McpPort', e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setForm((prev) => ({ ...prev, mcpPort: 5001, va01McpPort: 5002 }))}
+              >
+                5001 / 5002 Yap
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* 1. Bağımsız SD MCP Sunucu Bilgileri */}
         <div className="panel">
           <div className="panel-head">
-            <h2>1. Bağımsız SD MCP Sunucusu (Port: {mcp?.port || '...' })</h2>
+            <h2>1. Bağımsız SD Analiz MCP Sunucusu (Port: {mcp?.port || '...'})</h2>
             <span className="badge green">✓ Aktif — DataFrame & SQL Hazır</span>
           </div>
           <div style={{ padding: 14, display: 'grid', gap: 10 }}>
             <div>
-              <div style={{ fontWeight: 700, marginBottom: 4 }}>LLM Suite Flow → "MCP Tools" Bileşenine Girilecek Adresler:</div>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>1. LLM Suite Flow → "MCP Tools" Bileşenine Girilecek Adresler:</div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 6 }}>
                 <span className="badge blue">SSE URL</span>
                 <span className="code-pill">{mcp?.sseUrl || '...'}</span>
-                <button className="btn" onClick={() => kopyala(mcp?.sseUrl, 'SSE URL kopyalandı')}>Kopyala</button>
+                <button className="btn" onClick={() => kopyala(mcp?.sseUrl, '1. MCP SSE URL kopyalandı')}>Kopyala</button>
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 <span className="badge gray">Streamable HTTP</span>
                 <span className="code-pill">{mcp?.streamableUrl || '...'}</span>
-                <button className="btn" onClick={() => kopyala(mcp?.streamableUrl, 'Streamable HTTP URL kopyalandı')}>Kopyala</button>
+                <button className="btn" onClick={() => kopyala(mcp?.streamableUrl, '1. MCP Streamable HTTP URL kopyalandı')}>Kopyala</button>
                 {mcp?.langflowJson && (
-                  <button className="btn" onClick={() => kopyala(mcp.langflowJson, 'Langflow MCP JSON kopyalandı')}>
+                  <button className="btn" onClick={() => kopyala(mcp.langflowJson, '1. Langflow MCP JSON kopyalandı')}>
                     📋 Langflow MCP JSON Kopyala
                   </button>
                 )}
               </div>
-              {mcp?.alternatifUrller?.length > 1 && (
-                <div className="muted" style={{ marginTop: 6, fontSize: 11.5 }}>
-                  Alternatif ağ adresleri: {mcp.alternatifUrller.join(' · ')}
-                </div>
-              )}
             </div>
 
             <div>
-              <div style={{ fontWeight: 700, marginBottom: 4 }}>Sunulan MCP Araçları ({mcp?.araclar?.length || 0}):</div>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>Sunulan SD Analiz Araçları ({mcp?.araclar?.length || 0}):</div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
                 {(mcp?.araclar || []).map((a) => (
                   <span key={a} className="badge blue" style={{ fontFamily: 'Consolas, monospace' }}>{a}</span>
@@ -236,24 +342,77 @@ function LlmSuiteMcpModal({ onClose, onSaved }) {
                   style={{ width: 190 }}
                 />
                 <button className="btn" disabled={busy || !ornekSurec} onClick={() => mcpDene('sd_kalemler_dataframe')}>
-                  ▶ sd_kalemler_dataframe (JSON DataFrame)
+                  ▶ sd_kalemler_dataframe
                 </button>
                 <button className="btn" disabled={busy || !ornekSurec} onClick={() => mcpDene('sd_eksik_alan_analizi')}>
                   ▶ sd_eksik_alan_analizi
                 </button>
               </div>
               {mcpOnizleme && (
-                <div className="ai-box" style={{ marginTop: 8, maxHeight: 200 }}>{mcpOnizleme}</div>
+                <div className="ai-box" style={{ marginTop: 8, maxHeight: 180 }}>{mcpOnizleme}</div>
               )}
             </div>
           </div>
         </div>
 
-        {/* 2. ASELSAN LLM Suite Flow Ayarları */}
+        {/* 2. Bağımsız VA01 Eksiklik Günlüğü & Betik Onarım MCP Sunucusu (+1 Port) */}
+        <div className="panel" style={{ borderColor: '#c7d2fe' }}>
+          <div className="panel-head" style={{ background: '#eef2ff' }}>
+            <h2>2. Bağımsız VA01 Kod Düzeltme & Eksiklik Günlüğü MCP Sunucusu (+1 Port: {va01Mcp?.port || '...'})</h2>
+            <span className="badge purple">✓ Aktif — VA01 Telemetri & Kayıt Yasağı Korumalı</span>
+          </div>
+          <div style={{ padding: 14, display: 'grid', gap: 10 }}>
+            <div>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>2. LLM Suite Kod Düzeltme Flow'u → "MCP Tools" Bileşenine Girilecek Adresler:</div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 6 }}>
+                <span className="badge purple">SSE URL (+1)</span>
+                <span className="code-pill">{va01Mcp?.sseUrl || '...'}</span>
+                <button className="btn" onClick={() => kopyala(va01Mcp?.sseUrl, '2. VA01 MCP SSE URL kopyalandı')}>Kopyala</button>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <span className="badge gray">Streamable HTTP</span>
+                <span className="code-pill">{va01Mcp?.streamableUrl || '...'}</span>
+                <button className="btn" onClick={() => kopyala(va01Mcp?.streamableUrl, '2. VA01 MCP Streamable HTTP URL kopyalandı')}>Kopyala</button>
+                {va01Mcp?.langflowJson && (
+                  <button className="btn" onClick={() => kopyala(va01Mcp.langflowJson, '2. VA01 Langflow MCP JSON kopyalandı')}>
+                    📋 2. MCP Langflow JSON Kopyala
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>2. MCP Sunucusundaki VA01 & Telemetri Araçları ({va01Mcp?.araclar?.length || 0}):</div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+                {(va01Mcp?.araclar || []).map((a) => (
+                  <span key={a} className="badge purple" style={{ fontFamily: 'Consolas, monospace' }}>{a}</span>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <button className="btn" disabled={busy} onClick={() => va01McpDene('va01_sap_alan_sozlugu')}>
+                  ▶ va01_sap_alan_sozlugu
+                </button>
+                <button className="btn" disabled={busy} onClick={() => va01McpDene('va01_son_calisma_logu')}>
+                  ▶ va01_son_calisma_logu (Popup/Sbar/Eksiklik)
+                </button>
+                <button className="btn" disabled={busy} onClick={() => va01McpDene('va01_aktif_betik_getir')}>
+                  ▶ va01_aktif_betik_getir (va01_fill.py)
+                </button>
+              </div>
+              {va01McpOnizleme && (
+                <div className="ai-box" style={{ marginTop: 8, maxHeight: 180 }}>{va01McpOnizleme}</div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* 3. 1. ASELSAN LLM Suite Flow Ayarları (SD Analiz & Yorum) */}
         <div className="panel">
           <div className="panel-head">
-            <h2>2. ASELSAN LLM Suite Flow API Bağlantısı (/api/v1/run/&#123;flowId&#125;)</h2>
-            <span className="muted">Akıştaki Chat Output yorumunu SD ekranına çeker</span>
+            <h2>3. 1. ASELSAN LLM Suite Flow — SD Veri & Eksik Yorumlama Akışı</h2>
+            <button className="btn" disabled={busy} onClick={baglantiTest}>
+              ⚡ 1. Akışı Test Et
+            </button>
           </div>
           <div className="form-grid">
             <label>
@@ -261,15 +420,15 @@ function LlmSuiteMcpModal({ onClose, onSaved }) {
               <input value={form.baseUrl} onChange={(e) => setF('baseUrl', e.target.value)} placeholder="https://llmsuiteflow.aiplatform.aselsan.com.tr" />
             </label>
             <label>
-              Flow ID (veya Endpoint Name)
+              1. Flow ID (SD Analiz Akışı)
               <input value={form.flowId} onChange={(e) => setF('flowId', e.target.value)} placeholder="c16ecc83-ff64-4fc7-bb52-0f594beaf70a" />
             </label>
             <label>
-              API Key (x-api-key)
+              1. Flow API Key (x-api-key)
               <input type="password" value={form.apiKey} onChange={(e) => setF('apiKey', e.target.value)} placeholder="sk-..." />
             </label>
             <label>
-              Zaman Aşımı (sn — MCP + Agent için 300 önerilir)
+              Zaman Aşımı (sn)
               <input type="number" min={30} max={1800} value={form.timeoutSec} onChange={(e) => setF('timeoutSec', e.target.value)} />
             </label>
             <label>
@@ -287,17 +446,76 @@ function LlmSuiteMcpModal({ onClose, onSaved }) {
           {testSonuc && (
             <div style={{ padding: '0 14px 12px' }}>
               <div className={`rule-item ${testSonuc.ok ? '' : 'Kirmizi'}`} style={testSonuc.ok ? { borderLeftColor: '#059669', background: '#ecfdf5' } : undefined}>
-                <h4>{testSonuc.ok ? `✓ Bağlantı Başarılı (${testSonuc.sureMs || 0} ms)` : '✕ Bağlantı Hatası'}</h4>
+                <h4>{testSonuc.ok ? `✓ 1. Flow Bağlantısı Başarılı (${testSonuc.sureMs || 0} ms)` : '✕ 1. Flow Bağlantı Hatası'}</h4>
                 <p style={{ whiteSpace: 'pre-wrap' }}>{testSonuc.metin}</p>
               </div>
             </div>
           )}
         </div>
 
-        {/* 3. Doğrudan ASELSAN AI (aselixai) Model & Endpoint Ayarları */}
+        {/* 4. 2. ASELSAN LLM Suite Flow — VA01 Kod Betiği Düzeltme & Yeniden Deneme Akışı */}
+        <div className="panel" style={{ borderColor: '#c7d2fe' }}>
+          <div className="panel-head" style={{ background: '#eef2ff' }}>
+            <div>
+              <h2>4. 2. ASELSAN LLM Suite Flow — VA01 Eksiklik Günlüğü & Python Kod Düzeltme Akışı</h2>
+              <span className="muted">Farklı Flow ID ve Farklı API Key kullanır; çıktı olarak yalnızca tam güncellenmiş Python betiğini döndürür (Kayıt yasağı zorunludur).</span>
+            </div>
+            <button className="btn" disabled={busy} onClick={va01FlowBaglantiTest}>
+              ⚡ 2. VA01 Kod Akışını Test Et
+            </button>
+          </div>
+          <div className="form-grid">
+            <label>
+              2. Flow Base URL
+              <input value={form.va01FlowBaseUrl} onChange={(e) => setF('va01FlowBaseUrl', e.target.value)} placeholder="https://llmsuiteflow.aiplatform.aselsan.com.tr" />
+            </label>
+            <label>
+              2. Flow ID (Coding Assistant / Betik Onarım Akışı)
+              <input value={form.va01FlowId} onChange={(e) => setF('va01FlowId', e.target.value)} placeholder="2. akışın Flow ID değeri..." />
+            </label>
+            <label>
+              2. Flow API Key (Farklı x-api-key)
+              <input type="password" value={form.va01FlowApiKey} onChange={(e) => setF('va01FlowApiKey', e.target.value)} placeholder="2. akışın API anahtarı..." />
+            </label>
+            <label>
+              2. Flow Zaman Aşımı (sn) & Maks. Otomatik Düzeltme
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input style={{ width: '58%' }} type="number" min={30} max={1800} value={form.va01FlowTimeoutSec} onChange={(e) => setF('va01FlowTimeoutSec', e.target.value)} />
+                <input style={{ width: '42%' }} type="number" min={1} max={5} value={form.va01OtoDuzeltMaxDeneme} onChange={(e) => setF('va01OtoDuzeltMaxDeneme', e.target.value)} title="Maksimum otomatik düzeltme + tekrar deneme sayısı" />
+              </div>
+            </label>
+            <label>
+              2. Flow ChatInput ID (Standart akış için boş bırakın!)
+              <input value={form.va01FlowChatInputId} onChange={(e) => setF('va01FlowChatInputId', e.target.value)} placeholder="Boş bırakın" />
+            </label>
+            <label style={{ justifyContent: 'center' }}>
+              <span>Otomatik Self-Healing (Hata Alınca Onar & Tekrar Dene)</span>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600, marginTop: 6 }}>
+                <input type="checkbox" checked={form.va01OtoDuzeltAktif} onChange={(e) => setF('va01OtoDuzeltAktif', e.target.checked)} />
+                VA01 hatasında/eksiğinde betiği otomatik düzeltip tekrar dene
+              </span>
+            </label>
+          </div>
+          {va01TestSonuc && (
+            <div style={{ padding: '0 14px 12px' }}>
+              <div className={`rule-item ${va01TestSonuc.ok ? '' : 'Kirmizi'}`} style={va01TestSonuc.ok ? { borderLeftColor: '#4f46e5', background: '#eef2ff' } : undefined}>
+                <h4>
+                  {va01TestSonuc.ok
+                    ? `✓ 2. VA01 Kod Akışı Başarılı (${va01TestSonuc.sureMs || 0} ms${va01TestSonuc.model ? ` · ${va01TestSonuc.model}` : ''})`
+                    : '✕ 2. VA01 Kod Akışı Bağlantı Hatası'}
+                </h4>
+                <pre style={{ margin: '6px 0 0', whiteSpace: 'pre-wrap', fontFamily: 'Consolas, monospace', fontSize: 12 }}>
+                  {va01TestSonuc.metin}
+                </pre>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 5. Doğrudan ASELSAN AI (aselixai) Model & Endpoint Ayarları */}
         <div className="panel">
           <div className="panel-head">
-            <h2>3. Doğrudan ASELSAN AI (aselixai) Modelleri (Denetim / Sözleşme / Mail Araçları İçin)</h2>
+            <h2>5. Doğrudan ASELSAN AI (aselixai) Modelleri (Hızlı Denetim / Sözleşme / Mail İçin)</h2>
             <div style={{ display: 'flex', gap: 6 }}>
               <button className="btn" type="button" onClick={() => setF('aiApiUrl', 'https://api.aselixai.aselsan.com.tr/v1')}>
                 Milli Ağ URL
@@ -330,14 +548,194 @@ function LlmSuiteMcpModal({ onClose, onSaved }) {
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button className="btn" disabled={busy} onClick={baglantiTest}>
-            ⚡ LLM Suite Bağlantısını Test Et
-          </button>
           <button className="btn primary" disabled={busy} onClick={kaydet}>
-            💾 Ayarları Kaydet (.env)
+            💾 Tüm Ayarları Kaydet (SD/.env)
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+function parseJsonSafe(v, fallback) {
+  if (v == null) return fallback;
+  if (typeof v === 'object') return v;
+  try { return JSON.parse(v); } catch { return fallback; }
+}
+
+function Va01TelemetriRaporu({ sonuc }) {
+  if (!sonuc) return null;
+  const popuplar = parseJsonSafe(sonuc.popuplar, []);
+  const sistemMesajlari = parseJsonSafe(sonuc.sistemMesajlari ?? sonuc.sistem_mesajlari, []);
+  const eksiklik = parseJsonSafe(sonuc.eksiklikGunlugu ?? sonuc.eksiklik_gunlugu, {});
+  const denemeler = Array.isArray(sonuc.denemeGecmisi) ? sonuc.denemeGecmisi : [];
+  const doldurulan = parseJsonSafe(sonuc.doldurulan, []);
+  const uyarilar = parseJsonSafe(sonuc.uyarilar, []);
+  const kalanEksikler = Array.isArray(eksiklik?.kalanEksikler) ? eksiklik.kalanEksikler : [];
+  const otomatikGiderilen = Array.isArray(eksiklik?.otomatikGiderilen) ? eksiklik.otomatikGiderilen : [];
+  const ok = Boolean(sonuc.ok ?? sonuc.basarili);
+  const durumCubugu = sonuc.sapDurumCubugu ?? sonuc.sap_durum_cubugu;
+  const pythonHatasi = sonuc.pythonHatasi ?? sonuc.python_hatasi;
+
+  return (
+    <div style={{ padding: '0 14px 14px', display: 'grid', gap: 10 }}>
+      {/* Ana Sonuç & Kayıt Yasağı Rozeti */}
+      <div
+        className={`rule-item ${ok ? '' : 'Kirmizi'}`}
+        style={ok ? { borderLeftColor: '#059669', background: '#ecfdf5' } : undefined}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <h4 style={{ margin: 0 }}>
+            {ok ? '✓ ' : '✕ '}
+            {sonuc.mesaj || (ok ? 'SAP VA01 taslağı dolduruldu.' : 'VA01 çalışmasında hata oluştu.')}
+          </h4>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {sonuc.hataKodu && <span className="badge red">Kod: {sonuc.hataKodu}</span>}
+            {sonuc.aiDuzeltmeYapildi && <span className="badge purple">🤖 2. Flow ile Betik Onarıldı</span>}
+            <span className="badge amber">🔒 Kayıt Yapılmadı (Taslak)</span>
+          </div>
+        </div>
+        {sonuc.aiDuzeltmeNotu && (
+          <p style={{ marginTop: 6, color: '#4338ca', fontWeight: 600 }}>🤖 AI Onarım Notu: {sonuc.aiDuzeltmeNotu}</p>
+        )}
+        {durumCubugu && <p style={{ marginTop: 6 }}><b>SAP Durum Çubuğu (sbar):</b> {durumCubugu}</p>}
+        {doldurulan.length > 0 && <p style={{ marginTop: 4 }}><b>Doldurulan Alanlar ({doldurulan.length}):</b> {doldurulan.join(' · ')}</p>}
+        {uyarilar.map((u, idx) => <p key={idx} style={{ color: '#b45309', marginTop: 3 }}>⚠ {u}</p>)}
+      </div>
+
+      {/* Çoklu Deneme & Self-Healing Zaman Çizelgesi */}
+      {denemeler.length > 1 && (
+        <div className="panel" style={{ margin: 0, padding: 12, background: '#f8fafc' }}>
+          <div style={{ fontWeight: 700, marginBottom: 6 }}>🔄 Otomatik Hata Giderme & Tekrar Deneme Süreci ({denemeler.length} Deneme)</div>
+          <div style={{ display: 'grid', gap: 6 }}>
+            {denemeler.map((d) => (
+              <div key={d.denemeNo} style={{ fontSize: 12.5, padding: '6px 10px', borderRadius: 6, background: '#fff', border: '1px solid #e2e8f0' }}>
+                <b>Deneme #{d.denemeNo}:</b>{' '}
+                <span className={`badge ${d.ok ? 'green' : 'red'}`}>{d.ok ? 'Başarılı' : d.hataKodu || 'Hata'}</span>{' '}
+                <span>{d.mesaj}</span>
+                {d.kalanEksikSayisi > 0 && <span className="badge amber" style={{ marginLeft: 6 }}>Kalan Eksik: {d.kalanEksikSayisi}</span>}
+                {d.aiNotu && <div style={{ color: '#4338ca', marginTop: 3 }}>↳ 🤖 2. Flow: {d.aiNotu}</div>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* SAP Eksiklik Günlüğü (=AUFB) */}
+      {(eksiklik?.kontrolEdildi || kalanEksikler.length > 0 || otomatikGiderilen.length > 0) && (
+        <div className="panel" style={{ margin: 0 }}>
+          <div className="panel-head" style={{ background: kalanEksikler.length > 0 ? '#fffbeb' : '#ecfdf5' }}>
+            <h2>📋 SAP VA01 Eksiklik Günlüğü (=AUFB) Raporu</h2>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {eksiklik?.belgeTam && <span className="badge green">✓ SAP Belgesi Eksiksiz</span>}
+              {otomatikGiderilen.length > 0 && <span className="badge blue">✓ Otomatik Tamamlanan: {otomatikGiderilen.length}</span>}
+              {kalanEksikler.length > 0 && <span className="badge red">⚠ Kalan Eksik: {kalanEksikler.length}</span>}
+            </div>
+          </div>
+          <div style={{ padding: 12, display: 'grid', gap: 8 }}>
+            {otomatikGiderilen.length > 0 && (
+              <div>
+                <div style={{ fontWeight: 700, color: '#047857', marginBottom: 4 }}>✓ VA01 İçinde Otomatik Tamamlanan Eksikler:</div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {otomatikGiderilen.map((g, i) => (
+                    <span key={i} className="badge green">
+                      {g.alan || g.teknikAlan || 'Alan'} → {g.girilenDeger}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            {kalanEksikler.length > 0 ? (
+              <div className="table-wrap" style={{ maxHeight: 190 }}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Kalem / Muhatap</th>
+                      <th>Eksik Alan Tanımı</th>
+                      <th>Tablo / Teknik Alan</th>
+                      <th>Durum / Grup</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {kalanEksikler.map((e, i) => (
+                      <tr key={i}>
+                        <td>{e.kalemNo || e.VBELP || '000000'}</td>
+                        <td><b>{e.alanTanimi || e.FTEXT || e.icerik || '-'}</b></td>
+                        <td><code>{[e.tablo || e.TABNM, e.teknikAlan || e.FDNAM].filter(Boolean).join('-')}</code></td>
+                        <td>{e.durumGrubu || e.FEHGR || '-'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div style={{ fontSize: 12.5, color: '#065f46' }}>
+                ✓ SAP Eksiklik Günlüğünde açık/eksik zorunlu alan kalmadı.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Yakalanan SAP Popupları & Sistem Durum Çubuğu (sbar) Mesajları */}
+      {(popuplar.length > 0 || sistemMesajlari.length > 0) && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: 10 }}>
+          <div className="panel" style={{ margin: 0 }}>
+            <div className="panel-head">
+              <h2>🪟 Yakalanan SAP Popupları ({popuplar.length})</h2>
+            </div>
+            {popuplar.length === 0 ? (
+              <div className="empty" style={{ padding: 12, fontSize: 12 }}>Popup çıkmadı</div>
+            ) : (
+              <div style={{ padding: 10, display: 'grid', gap: 6, maxHeight: 200, overflowY: 'auto' }}>
+                {popuplar.map((p, i) => (
+                  <div key={i} style={{ fontSize: 12, padding: '6px 8px', background: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                    <div style={{ fontWeight: 700 }}>
+                      [{p.pencere || 'wnd[1]'}] {p.baslik || 'SAP Penceresi'}{' '}
+                      <small className="muted">({p.adim || '-'} · {p.aksiyon || 'Enter'})</small>
+                    </div>
+                    {p.metin && <div style={{ color: '#334155', marginTop: 2 }}>{p.metin}</div>}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="panel" style={{ margin: 0 }}>
+            <div className="panel-head">
+              <h2>💬 SAP Sistem / Durum Çubuğu Mesajları ({sistemMesajlari.length})</h2>
+            </div>
+            {sistemMesajlari.length === 0 ? (
+              <div className="empty" style={{ padding: 12, fontSize: 12 }}>Sistem mesajı kaydedilmedi</div>
+            ) : (
+              <div style={{ padding: 10, display: 'grid', gap: 6, maxHeight: 200, overflowY: 'auto' }}>
+                {sistemMesajlari.map((m, i) => {
+                  const tip = (m.tip || 'I').toUpperCase();
+                  const cls = tip === 'E' || tip === 'A' ? 'red' : tip === 'W' ? 'amber' : 'blue';
+                  return (
+                    <div key={i} style={{ fontSize: 12, padding: '6px 8px', background: '#f8fafc', borderRadius: 6, border: '1px solid #e2e8f0' }}>
+                      <span className={`badge ${cls}`} style={{ marginRight: 6 }}>{tip}{m.kod ? ` · ${m.kod}` : ''}</span>
+                      <b>{m.adim || '-'}:</b> {m.metin}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Python Traceback / İstisna Detayı */}
+      {pythonHatasi && (
+        <details className="panel" style={{ margin: 0, padding: '8px 12px' }}>
+          <summary style={{ cursor: 'pointer', fontWeight: 700, color: '#be123c', fontSize: 12.5 }}>
+            🐍 Python / SAP COM Hata İzi Detayı (Görmek için tıklayın)
+          </summary>
+          <pre style={{ marginTop: 8, whiteSpace: 'pre-wrap', fontSize: 11.5, background: '#0f172a', color: '#f8fafc', padding: 10, borderRadius: 6, maxHeight: 220, overflowY: 'auto' }}>
+            {pythonHatasi}
+          </pre>
+        </details>
+      )}
     </div>
   );
 }
@@ -367,7 +765,12 @@ function TalepDetay({ surecNo, health, onClose, onRefresh, onOpenSettings }) {
   const [sapUser, setSapUser] = useState('');
   const [sapPassword, setSapPassword] = useState('');
   const [reuseOpenSession, setReuseOpenSession] = useState(true);
+  const [checkIncompletionLog, setCheckIncompletionLog] = useState(true);
+  const [otoAiDuzelt, setOtoAiDuzelt] = useState(true);
   const [va01Sonuc, setVa01Sonuc] = useState(null);
+  const [aiOnarTalimat, setAiOnarTalimat] = useState('');
+  const [betikAcik, setBetikAcik] = useState(false);
+  const [betikBilgi, setBetikBilgi] = useState(null);
 
   const yukle = useCallback(() => {
     api.talep(surecNo)
@@ -394,6 +797,7 @@ function TalepDetay({ surecNo, health, onClose, onRefresh, onOpenSettings }) {
             dagitimKanali: v.dagitimKanali || '10',
             bolum: v.bolum || '10',
             uretimYeri: v.uretimYeri === '9999' ? '' : (v.uretimYeri || ''),
+            siparisNedeni: v.siparisNedeni || '',
             zorlaKalemTipi: Boolean(v.zorlaKalemTipi),
           });
         }
@@ -541,6 +945,56 @@ function TalepDetay({ surecNo, health, onClose, onRefresh, onOpenSettings }) {
     } catch (err) { toast.error(err.message); }
   };
 
+  const betikBilgisiYukle = async (ac = true) => {
+    try {
+      const b = await api.va01Betik();
+      setBetikBilgi(b);
+      if (ac) setBetikAcik(true);
+    } catch (err) {
+      toast.error(err.message);
+    }
+  };
+
+  const betigiFabrikayaSifirla = async () => {
+    setBusy(true);
+    try {
+      const r = await api.va01BetikSifirla();
+      toast.success(r.mesaj || 'Orijinal betiğe dönüldü.');
+      await betikBilgisiYukle(true);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const va01AiOnarCalistir = async (tekrarDene = false) => {
+    setBusy(true);
+    try {
+      const guncelOverride = {
+        ...va01Form,
+        maliTeslimAlan: va01Form.maliTeslimAlan.trim() || va01Form.siparisVeren.trim(),
+      };
+      const r = await api.va01AiOnar(surecNo, {
+        ekTalimat: aiOnarTalimat,
+        tekrarDene,
+        sapUser,
+        sapPassword,
+        reuseOpenSession,
+        override: guncelOverride,
+      });
+      toast.success(r.mesaj || '2. Flow ile Python betiği güncellendi!');
+      if (r.betik) setBetikBilgi(r.betik);
+      if (r.tekrarSonucu) setVa01Sonuc(r.tekrarSonucu);
+      yukle();
+      onRefresh();
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const va01Baslat = async (e) => {
     e.preventDefault();
     if (!va01Form.siparisVeren.trim()) {
@@ -558,11 +1012,21 @@ function TalepDetay({ surecNo, health, onClose, onRefresh, onOpenSettings }) {
         sapUser,
         sapPassword,
         reuseOpenSession,
+        checkIncompletionLog,
+        otoAiDuzelt,
         override: guncelOverride,
       });
       setVa01Sonuc(r);
       setSapPassword('');
-      toast.success('SAP VA01 ekranı dolduruldu (kaydedilmedi).');
+      if (r.ok) {
+        toast.success(
+          r.aiDuzeltmeYapildi
+            ? '2. AI Flow betiği onardı ve SAP VA01 ekranı başarıyla dolduruldu (kaydedilmedi)!'
+            : 'SAP VA01 ekranı ve Eksiklik Günlüğü kontrolü tamamlandı (kaydedilmedi).'
+        );
+      } else {
+        toast.error(r.mesaj || 'VA01 çalışmasında hata oluştu — telemetri detaylarını aşağıda inceleyebilirsiniz.');
+      }
       yukle();
       onRefresh();
     } catch (err) {
@@ -950,9 +1414,10 @@ function TalepDetay({ surecNo, health, onClose, onRefresh, onOpenSettings }) {
                 <form onSubmit={va01Baslat}>
                   <div style={{ padding: '12px 14px 0' }}>
                     <div className="rule-item" style={{ borderLeftColor: svBos ? '#e11d48' : '#0284c7', background: svBos ? '#fff1f2' : '#f0f9ff', marginBottom: 4 }}>
-                      <h4>{svBos ? '⚠ Sipariş Veren Zorunludur!' : '✓ Muhatap, Tarih ve Başlık Verileri Hazır'}</h4>
+                      <h4>{svBos ? '⚠ Sipariş Veren Zorunludur!' : '✓ Önce Tüm Başlık Verileri → En Son Kalemler & Otomatik ATP Çözücü'}</h4>
                       <p>
-                        <b>Sipariş Veren</b> ve <b>Malı Teslim Alan</b> alanlarına doğrudan SAP müşteri kodunu (örn: <code>601607</code>) veya müşteri adını (örn: <code>Elegancia Electromechanical</code> — SAP F4 penceresinden otomatik aranır) girebilirsiniz. Önce muhataplar ve tarihler girilip Enter ile doğrulanır, ardından kalem fiyatları ve PYP alanları doldurulur.
+                        <b>1) Önce Başlık:</b> Muhataplar (kod veya F4 <code>Ad</code> araması), SAS, tarihler, para birimi, sözleşme, ödeme koşulu, Incoterms, Başlık Detay sekmeleri (<code>=KAUF</code>) ve <b>Başlık Eksiklik Günlüğü</b> (<code>=AUFB</code>) eksiksiz tamamlanır.{' '}
+                        <b>2) En Son Kalemler:</b> Kalemler tek tek boş satır bulunarak girilir; kalemlerde çıkan <b>Kullanılabilirlik Kontrolü (ATP / SAPLATPC)</b> ekranları çok kademeli (<code>Devam F8</code> / <code>Bir Defada</code> / <code>Tam Teslimat</code> / <code>Geri F3</code>) olarak takılmadan geçilir.
                       </p>
                     </div>
                   </div>
@@ -1043,8 +1508,11 @@ function TalepDetay({ surecNo, health, onClose, onRefresh, onOpenSettings }) {
                     </label>
 
                     <label>
-                      Üretim Yeri (Boşsa SAP malzeme kartından alır, örn: 5100)
-                      <input value={va01Form.uretimYeri} onChange={(e) => setF('uretimYeri', e.target.value)} placeholder="Otomatik (SAP Malzeme Kartı)" />
+                      Üretim Yeri & Sipariş Nedeni (AUGRU)
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <input style={{ width: '52%' }} value={va01Form.uretimYeri} onChange={(e) => setF('uretimYeri', e.target.value)} placeholder="Ür.Yeri (Otomatik)" />
+                        <input style={{ width: '48%' }} value={va01Form.siparisNedeni} onChange={(e) => setF('siparisNedeni', e.target.value)} placeholder="Sip.Nedeni (Ops.)" />
+                      </div>
                     </label>
 
                     <label style={{ justifyContent: 'center' }}>
@@ -1058,6 +1526,20 @@ function TalepDetay({ surecNo, health, onClose, onRefresh, onOpenSettings }) {
                       <span style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 14 }}>
                         <input type="checkbox" checked={va01Form.zorlaKalemTipi} onChange={(e) => setF('zorlaKalemTipi', e.target.checked)} />
                         Kalem tipini (KlmT) rapordan zorla
+                      </span>
+                    </label>
+
+                    <label style={{ justifyContent: 'center' }}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontWeight: 600, color: '#0f172a' }}>
+                        <input type="checkbox" checked={checkIncompletionLog} onChange={(e) => setCheckIncompletionLog(e.target.checked)} />
+                        📋 SAP Eksiklik Günlüğünü (=AUFB) kontrol et & tamamla
+                      </span>
+                    </label>
+
+                    <label style={{ justifyContent: 'center' }}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontWeight: 600, color: '#4338ca' }}>
+                        <input type="checkbox" checked={otoAiDuzelt} onChange={(e) => setOtoAiDuzelt(e.target.checked)} />
+                        🤖 Hata/eksiklikte 2. LLM Flow ile betiği onar & tekrar dene
                       </span>
                     </label>
 
@@ -1075,9 +1557,9 @@ function TalepDetay({ surecNo, health, onClose, onRefresh, onOpenSettings }) {
                     )}
                   </div>
 
-                  <div style={{ padding: '0 14px 14px', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <div style={{ padding: '0 14px 12px', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                     <button type="submit" className="btn sap" disabled={busy}>
-                      {busy ? 'SAP GUI Dolduruluyor...' : '🚀 SAP VA01 Aç & Tüm Alanları Doldur (Kaydetme)'}
+                      {busy ? 'SAP GUI & Eksiklik Günlüğü İşleniyor...' : '🚀 SAP VA01 Aç, Eksiklik Günlüğünü Tamamla (Kaydetme!)'}
                     </button>
                     <button type="button" className="btn" disabled={busy} onClick={va01AlanlariniKaydet}>
                       💾 Bu Alan Bilgilerini Kaydet
@@ -1091,15 +1573,111 @@ function TalepDetay({ surecNo, health, onClose, onRefresh, onOpenSettings }) {
                     >
                       ⬇ Şifresiz VA01 .vbs Scripti İndir (VDI / Uzak PC)
                     </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy}
+                      onClick={() => (betikAcik ? setBetikAcik(false) : betikBilgisiYukle(true))}
+                    >
+                      📜 {betikAcik ? 'Python Betiğini Gizle' : 'Aktif Python Betiği (va01_fill.py)'}
+                    </button>
                   </div>
 
-                  {va01Sonuc && (
+                  {/* 2. LLM Suite Flow — Manuel Betik Düzeltme & Yeniden Deneme Çubuğu */}
+                  <div style={{ margin: '0 14px 14px', padding: 12, borderRadius: 8, background: '#eef2ff', border: '1px solid #c7d2fe' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+                      <div>
+                        <b style={{ color: '#312e81', fontSize: 13 }}>
+                          🤖 2. ASELSAN LLM Suite Kod Düzeltme Akışı (MCP +1 Port: :{health?.va01McpPort || (health?.mcpPort || 5101) + 1})
+                        </b>
+                        <div className="muted" style={{ fontSize: 11.5, color: '#4338ca' }}>
+                          Son VA01 popuplarını, sistem mesajlarını ve Eksiklik Günlüğünü 2. Flow'a iletir; tam güncellenmiş Python betiğini alıp <b>Kayıt Yasağı</b> doğrulamasından geçirir.
+                        </div>
+                      </div>
+                      <span className={`badge ${health?.va01FlowHazir ? 'purple' : 'amber'}`}>
+                        {health?.va01FlowHazir ? '✓ 2. Kod Flow Hazır' : '⚠ 2. Flow ID / Key Ayarlayın'}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <input
+                        style={{ flex: '1 1 280px', background: '#fff' }}
+                        placeholder="Opsiyonel düzeltme notu (örn: 'Sipariş nedenini 001 seç', 'Fiyatlandırma popupında Enter bas')..."
+                        value={aiOnarTalimat}
+                        onChange={(e) => setAiOnarTalimat(e.target.value)}
+                      />
+                      <button type="button" className="btn" disabled={busy} onClick={() => va01AiOnarCalistir(false)}>
+                        🔧 Sadece Betiği Onar
+                      </button>
+                      <button type="button" className="btn primary" disabled={busy} onClick={() => va01AiOnarCalistir(true)}>
+                        🔧+🚀 Betiği Onar & VA01'de Tekrar Dene
+                      </button>
+                      {!health?.va01FlowHazir && (
+                        <button type="button" className="btn" onClick={onOpenSettings}>
+                          ⚙ 2. Flow Ayarla
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Aktif Python Betiği Görüntüleyici & Fabrika Sıfırlama */}
+                  {betikAcik && betikBilgi && (
+                    <div style={{ margin: '0 14px 14px', padding: 12, borderRadius: 8, background: '#0f172a', color: '#e2e8f0' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+                        <div style={{ fontSize: 12 }}>
+                          <b>{betikBilgi.aktifYol}</b> · {betikBilgi.satirSayisi} satır ·{' '}
+                          <span className={`badge ${betikBilgi.orijinalIleAyniMi ? 'green' : 'purple'}`}>
+                            {betikBilgi.orijinalIleAyniMi ? 'Fabrika Orijinal Sürüm' : 'AI Tarafından Güncellenmiş Sürüm'}
+                          </span>
+                          {betikBilgi.yedekler?.length > 0 && (
+                            <span style={{ marginLeft: 8, color: '#94a3b8' }}>({betikBilgi.yedekler.length} yedek mevcut)</span>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          {!betikBilgi.orijinalIleAyniMi && betikBilgi.fabrikaYedegiMevcut && (
+                            <button type="button" className="btn" disabled={busy} onClick={betigiFabrikayaSifirla}>
+                              ↺ Fabrika Orijinal Betiğine Dön
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn"
+                            onClick={() => {
+                              navigator.clipboard.writeText(betikBilgi.kod || '');
+                              toast.success('va01_fill.py panoya kopyalandı.');
+                            }}
+                          >
+                            📋 Kodu Kopyala
+                          </button>
+                        </div>
+                      </div>
+                      <pre style={{ margin: 0, maxHeight: 260, overflow: 'auto', fontSize: 11.5, fontFamily: 'Consolas, monospace', whiteSpace: 'pre' }}>
+                        {betikBilgi.kod}
+                      </pre>
+                    </div>
+                  )}
+
+                  {/* Zengin VA01 Telemetri Raporu (Popuplar + Sbar + Eksiklik Günlüğü + Deneme Geçmişi) */}
+                  <Va01TelemetriRaporu sonuc={va01Sonuc} />
+
+                  {/* Kaydedilmiş VA01 Çalışma Geçmişi */}
+                  {data.va01Gecmis?.length > 0 && (
                     <div style={{ padding: '0 14px 14px' }}>
-                      <div className="rule-item" style={{ borderLeftColor: '#059669', background: '#ecfdf5' }}>
-                        <h4>✓ {va01Sonuc.mesaj}</h4>
-                        {va01Sonuc.doldurulan?.length > 0 && <p><b>Doldurulan:</b> {va01Sonuc.doldurulan.join(' · ')}</p>}
-                        {va01Sonuc.sapDurumCubugu && <p><b>SAP Durum Çubuğu:</b> {va01Sonuc.sapDurumCubugu}</p>}
-                        {va01Sonuc.uyarilar?.map((u, idx) => <p key={idx} style={{ color: '#b45309' }}>⚠ {u}</p>)}
+                      <div style={{ fontWeight: 700, marginBottom: 6, fontSize: 12.5 }}>
+                        🕘 Bu Sürecin VA01 Deneme & Telemetri Geçmişi ({data.va01Gecmis.length}) — İncelemek için tıklayın:
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {data.va01Gecmis.map((g) => (
+                          <button
+                            key={g.id}
+                            type="button"
+                            className="btn"
+                            onClick={() => setVa01Sonuc(g)}
+                          >
+                            {g.basarili ? '✓ ' : '✕ '}
+                            Deneme #{g.deneme_no} {g.ai_duzeltme_yapildi ? '🤖 ' : ''}
+                            {g.hata_kodu ? `(${g.hata_kodu}) ` : ''}· {fmtDate(g.olusturuldu)}
+                          </button>
+                        ))}
                       </div>
                     </div>
                   )}
@@ -1384,13 +1962,15 @@ export default function App() {
             DB: <b>{health?.dbHost || '...'} / {health?.veritabani || '...'}</b> (şema: <b>{health?.sema || 'sd'}</b>) ·
             Python: {health?.pythonMevcut ? '✓ Hazır' : '⚠ Kontrol Edin'} ·
             SAP GUI: {health?.sapGuiMevcut ? `✓ ${health.sapBaglanti}` : '⚠ Yok (.vbs modu aktif)'} ·
-            MCP Sunucusu: <b>✓ :{health?.mcpPort || 5101}</b> ·
-            LLM Suite: {health?.llmSuiteHazir ? '✓ Hazır' : '⚠ Ayarlayın'}
+            MCP-1: <b>✓ :{health?.mcpPort || 5101}</b> ·
+            MCP-2 (VA01 +1): <b>✓ :{health?.va01McpPort || (health?.mcpPort || 5101) + 1}</b> ·
+            Flow-1: {health?.llmSuiteHazir ? '✓' : '⚠'} ·
+            Flow-2 (VA01 Kod): {health?.va01FlowHazir ? '✓' : '⚠'}
           </small>
         </div>
         <div className="toolbar">
           <button className="btn light" onClick={() => setAyarAcik(true)}>
-            ⚙ LLM Suite & MCP (:{health?.mcpPort || 5101})
+            ⚙ Çift Flow & MCP (:{health?.mcpPort || 5101} / :{health?.va01McpPort || (health?.mcpPort || 5101) + 1})
           </button>
           <button className="btn light" disabled={busy} onClick={klasordenAktar} title={health?.veriKlasoru}>
             {busy ? 'Aktarılıyor...' : '↻ SD Klasöründen İçe Aktar'}

@@ -43,6 +43,9 @@ public sealed class LlmSuiteService
     public bool Yapilandirildi =>
         !string.IsNullOrWhiteSpace(_env.LlmSuiteBaseUrl) && !string.IsNullOrWhiteSpace(_env.LlmSuiteFlowId) && !string.IsNullOrWhiteSpace(_env.LlmSuiteApiKey);
 
+    public bool Va01FlowYapilandirildi =>
+        !string.IsNullOrWhiteSpace(_env.Va01FlowBaseUrl) && !string.IsNullOrWhiteSpace(_env.Va01FlowId) && !string.IsNullOrWhiteSpace(_env.Va01FlowApiKey);
+
     public static string VarsayilanPrompt(long surecNo, string? ekTalimat, bool kurallariDahilEt = false)
     {
         if (!kurallariDahilEt)
@@ -63,11 +66,12 @@ public sealed class LlmSuiteService
     }
 
     public async Task<LlmSuiteSonuc> CalistirAsync(string mesaj, string? sessionId, CancellationToken ct,
-        string? baseUrl = null, string? flowId = null, string? apiKey = null, int? timeoutSec = null)
+        string? baseUrl = null, string? flowId = null, string? apiKey = null, int? timeoutSec = null, string? chatInputId = null)
     {
         var bUrl = (baseUrl ?? _env.LlmSuiteBaseUrl ?? "").Trim().TrimEnd('/');
         var fId = (flowId ?? _env.LlmSuiteFlowId ?? "").Trim();
         var key = (apiKey ?? _env.LlmSuiteApiKey ?? "").Trim();
+        var cInput = chatInputId ?? (flowId == null ? _env.LlmSuiteChatInputId : "");
         var sid = string.IsNullOrWhiteSpace(sessionId) ? $"uges-sd-{Guid.NewGuid():N}" : sessionId;
 
         if (string.IsNullOrEmpty(bUrl) || string.IsNullOrEmpty(fId) || string.IsNullOrEmpty(key))
@@ -82,8 +86,8 @@ public sealed class LlmSuiteService
             ["output_type"] = "chat",
             ["session_id"] = sid
         };
-        if (!string.IsNullOrWhiteSpace(_env.LlmSuiteChatInputId))
-            payload["tweaks"] = new JsonObject { [_env.LlmSuiteChatInputId] = new JsonObject { ["input_value"] = mesaj } };
+        if (!string.IsNullOrWhiteSpace(cInput))
+            payload["tweaks"] = new JsonObject { [cInput] = new JsonObject { ["input_value"] = mesaj } };
 
         var url = $"{bUrl}/api/v1/run/{Uri.EscapeDataString(fId)}?stream=false";
         var sw = Stopwatch.StartNew();
@@ -202,6 +206,50 @@ public sealed class LlmSuiteService
         {
             return (body, null);
         }
+    }
+
+    /// <summary>
+    /// 2. LLM Suite Kod Düzeltme akışından dönen çıktının içinden tam Python betiğini çıkarır
+    /// (```python ... ``` bloğu veya doğrudan ham Python metni).
+    /// </summary>
+    public static string? CikarPythonBetigi(string? hamCikti)
+    {
+        if (string.IsNullOrWhiteSpace(hamCikti)) return null;
+        var text = hamCikti.Trim();
+
+        // 1) ```python ... ``` veya ```py ... ``` veya ``` ... ``` kod bloklarından en uzun olanını seç
+        var fenceMatches = System.Text.RegularExpressions.Regex.Matches(
+            text,
+            @"```(?:python|py)?\s*\r?\n([\s\S]*?)```",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        string? best = null;
+        foreach (System.Text.RegularExpressions.Match m in fenceMatches)
+        {
+            var block = m.Groups[1].Value.Trim();
+            if (block.Contains("def ") && block.Contains("import ") && (best == null || block.Length > best.Length))
+                best = block;
+        }
+        if (!string.IsNullOrWhiteSpace(best))
+            return best;
+
+        // 2) Kapanmamış ```python bloğu varsa
+        var openFence = System.Text.RegularExpressions.Regex.Match(
+            text,
+            @"```(?:python|py)?\s*\r?\n([\s\S]+)$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (openFence.Success)
+        {
+            var candidate = openFence.Groups[1].Value.Trim();
+            if (candidate.Contains("def ") && candidate.Contains("import "))
+                return candidate;
+        }
+
+        // 3) Doğrudan sadece Python kodu döndürüldüyse
+        if (text.Contains("def ") && text.Contains("import "))
+            return text;
+
+        return null;
     }
 
     /// <summary>ASELSAN AI (OpenAI uyumlu) /models uç noktasından modelleri listeler.</summary>

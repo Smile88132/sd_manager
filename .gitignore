@@ -6,6 +6,8 @@ dist/
 *.pdb
 __pycache__/
 *.pyc
+backend/python/backups/
+app/python/backups/
 
 # Kisisel ortam ayarlari (.env) ve hassas Excel/Word dosyalari gite girmez (.env.example girer)
 .env
