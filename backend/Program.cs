@@ -28,7 +28,18 @@ builder.Services.AddSingleton<SdVa01Service>();
 builder.Services.AddSingleton<SdMcpServer>();
 builder.Services.AddSingleton<SdVa01McpServer>();
 builder.Services.AddSingleton<LlmSuiteService>();
-builder.Services.AddHttpClient<SdAiService>();
+builder.Services.AddHttpClient<SdAiService>()
+    .ConfigurePrimaryHttpMessageHandler(() =>
+    {
+        var handler = new HttpClientHandler
+        {
+            UseProxy = true,
+            DefaultProxyCredentials = System.Net.CredentialCache.DefaultCredentials
+        };
+        if (!envCfg.LlmSuiteSslDogrula)
+            handler.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;
+        return handler;
+    });
 
 var frontendOrigin = $"http://localhost:{envCfg.FrontendPort}";
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p
@@ -293,14 +304,15 @@ api.MapPost("/talepler/{surecNo:long}/llmsuite-analiz", async (long surecNo, Llm
         mesaj += "\n\n---\n[MCP erişimi yoksa kullanılacak SD VERİSİ (DataFrame)]\n" + await mcp.SatirIciVeriAsync(surecNo, dto.KurallariDahilEt);
 
     var r = await llm.CalistirAsync(mesaj, $"uges-sd-{surecNo}-{DateTime.Now:yyyyMMddHHmmss}", ct);
-    if (!r.Ok) return Results.BadRequest(new { hata = r.Hata, ham = r.HamYanit, sureMs = r.SureMs });
+    if (!r.Ok || string.IsNullOrWhiteSpace(r.Yanit))
+        return Results.BadRequest(new { hata = r.Hata ?? "LLM Suite boş yanıt döndürdü.", ham = r.HamYanit, sureMs = r.SureMs });
 
     var model = $"ASELSAN LLM Suite Flow{(string.IsNullOrWhiteSpace(r.Model) ? "" : $" / {r.Model}")}";
     var logBaslik = dto.KurallariDahilEt ? "LLM Suite (MCP + Kural Setli)" : "LLM Suite (MCP — Bağımsız Yorum)";
     await c.ExecuteAsync(
         "INSERT INTO sd.ai_analiz_log (surec_no, analiz_turu, baslik, sonuc_metni, model_bilgisi) VALUES (@surecNo, 'llmsuite', @baslik, @yanit, @model)",
-        new { surecNo, baslik = logBaslik, yanit = r.Yanit, model });
-    return Results.Ok(new { yanit = r.Yanit, model, sureMs = r.SureMs, sessionId = r.SessionId, baslik = logBaslik });
+        new { surecNo, baslik = logBaslik, yanit = r.Yanit.Trim(), model });
+    return Results.Ok(new { yanit = r.Yanit.Trim(), model, sureMs = r.SureMs, sessionId = r.SessionId, baslik = logBaslik });
 });
 
 // ---- İçe Aktarma ----
@@ -745,14 +757,15 @@ Yanıtını Türkçe, Markdown başlıkları (##), kalın vurgular (**), tablola
 
     var ek = string.IsNullOrWhiteSpace(istek?.EkTalimat) ? "" : $"\n\nEk odak/talimat: {istek.EkTalimat}";
     var (yanit, model, hata) = await ai.TamamlaAsync(sys, $"Aşağıdaki SD talebini incele:{ek}\n{veriOzeti}");
-    if (hata != null) return Results.BadRequest(new { hata });
+    if (hata != null || string.IsNullOrWhiteSpace(yanit))
+        return Results.BadRequest(new { hata = hata ?? "AI servisinden boş yanıt döndü." });
 
     var logBaslik = kurallariDahilEt ? "AI Denetimi (Şartname Kural Setli)" : "AI Yorumu (Bağımsız / Kuralsız)";
     await c.ExecuteAsync(
         "INSERT INTO sd.ai_analiz_log (surec_no, analiz_turu, baslik, sonuc_metni, model_bilgisi) VALUES (@surecNo, 'denetim', @baslik, @yanit, @model)",
-        new { surecNo, baslik = logBaslik, yanit, model });
+        new { surecNo, baslik = logBaslik, yanit = yanit.Trim(), model });
 
-    return Results.Ok(new { yanit, model, baslik = logBaslik });
+    return Results.Ok(new { yanit = yanit.Trim(), model, baslik = logBaslik });
 });
 
 // ---- AI 2: Sözleşme / PO Metni ↔ SD Talep Çapraz Kıyaslama ----
@@ -801,13 +814,14 @@ Uyumlu olanları ✓, uyuşmayan veya eksik olanları ⚠ ile tablo/madde halind
     });
 
     var (yanit, model, hata) = await ai.TamamlaAsync(sys, $"[SD TALEP VERİSİ]\n{talepJson}\n\n[SÖZLEŞME / PO METNİ ({kaynakAd})]\n{sozlesmeMetni}");
-    if (hata != null) return Results.BadRequest(new { hata });
+    if (hata != null || string.IsNullOrWhiteSpace(yanit))
+        return Results.BadRequest(new { hata = hata ?? "AI servisinden boş yanıt döndü." });
 
     await c.ExecuteAsync(
         "INSERT INTO sd.ai_analiz_log (surec_no, analiz_turu, baslik, sonuc_metni, model_bilgisi) VALUES (@surecNo, 'sozlesme_kiyas', @baslik, @yanit, @model)",
-        new { surecNo, baslik = $"Sözleşme Kıyaslama ({kaynakAd})", yanit, model });
+        new { surecNo, baslik = $"Sözleşme Kıyaslama ({kaynakAd})", yanit = yanit.Trim(), model });
 
-    return Results.Ok(new { yanit, model });
+    return Results.Ok(new { yanit = yanit.Trim(), model });
 }).DisableAntiforgery();
 
 // ---- AI 3: İlgili Birime (Talep Eden / ÜPM MIP / PKD) Mail Taslağı Üretme ----
@@ -849,13 +863,14 @@ api.MapPost("/talepler/{surecNo:long}/ai-mail-taslak", async (long surecNo, Mail
     });
 
     var (yanit, model, hata) = await ai.TamamlaAsync(sys, veri);
-    if (hata != null) return Results.BadRequest(new { hata });
+    if (hata != null || string.IsNullOrWhiteSpace(yanit))
+        return Results.BadRequest(new { hata = hata ?? "AI servisinden boş yanıt döndü." });
 
     await c.ExecuteAsync(
         "INSERT INTO sd.ai_analiz_log (surec_no, analiz_turu, baslik, sonuc_metni, model_bilgisi) VALUES (@surecNo, 'mail_taslak', @baslik, @yanit, @model)",
-        new { surecNo, baslik = $"Mail Taslağı ({dto.Hedef ?? "talep_eden"})", yanit, model });
+        new { surecNo, baslik = $"Mail Taslağı ({dto.Hedef ?? "talep_eden"})", yanit = yanit.Trim(), model });
 
-    return Results.Ok(new { yanit, model });
+    return Results.Ok(new { yanit = yanit.Trim(), model });
 });
 
 app.MapFallbackToFile("index.html");

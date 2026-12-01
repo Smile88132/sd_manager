@@ -21,7 +21,7 @@ public sealed class SdAiService
     {
         _env = env;
         _http = http;
-        _http.Timeout = TimeSpan.FromSeconds(180);
+        _http.Timeout = TimeSpan.FromSeconds(Math.Max(300, env.LlmSuiteTimeoutSec));
         _logger = logger;
     }
 
@@ -101,17 +101,19 @@ public sealed class SdAiService
                 {
                     systemInstruction = new { parts = new[] { new { text = systemPrompt } } },
                     contents = new[] { new { role = "user", parts = new[] { new { text = userPrompt } } } },
-                    generationConfig = new { temperature = 0.25, maxOutputTokens = 2048 }
+                    generationConfig = new { temperature = 0.25, maxOutputTokens = 8192 }
                 };
                 using var gRes = await _http.PostAsync(gUrl, new StringContent(JsonSerializer.Serialize(gPayload), Encoding.UTF8, "application/json"));
                 var gBody = await gRes.Content.ReadAsStringAsync();
                 if (!gRes.IsSuccessStatusCode) return (null, gModel, $"Gemini API hatası ({(int)gRes.StatusCode}): {gBody}");
                 using var gDoc = JsonDocument.Parse(gBody);
-                var text = gDoc.RootElement.GetProperty("candidates")[0].GetProperty("content").GetProperty("parts")[0].GetProperty("text").GetString();
-                return (text?.Trim(), gModel, null);
+                var gText = ExtractGeminiText(gDoc.RootElement);
+                if (string.IsNullOrWhiteSpace(gText))
+                    return (null, gModel, "Gemini modeli boş yanıt döndürdü.");
+                return (gText, gModel, null);
             }
 
-            // OpenAI / OpenRouter / vLLM / Ollama uyumlu endpoint
+            // OpenAI / ASELSAN AI (aselixai / vLLM) / OpenRouter / Ollama uyumlu endpoint
             var baseUrl = string.IsNullOrWhiteSpace(cfg.ApiUrl) ? "https://api.openai.com/v1" : cfg.ApiUrl.TrimEnd('/');
             var chatUrl = baseUrl.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase)
                 ? baseUrl
@@ -120,11 +122,13 @@ public sealed class SdAiService
             var model = string.IsNullOrWhiteSpace(cfg.Model) ? "gpt-4o-mini" : cfg.Model;
             using var req = new HttpRequestMessage(HttpMethod.Post, chatUrl);
             req.Headers.TryAddWithoutValidation("Authorization", $"Bearer {cfg.ApiKey}");
+            // NOT: Reasoning modellerinde (DeepSeek / Qwen3 / gpt-oss-120b) düşük max_tokens sınırı
+            // tüm tokenların reasoning_content'e harcanıp message.content = null dönmesine yol açar!
+            // max_tokens göndermeyerek sunucunun model kapasitesini tam kullanmasını sağlarız.
             req.Content = new StringContent(JsonSerializer.Serialize(new
             {
                 model,
                 temperature = 0.25,
-                max_tokens = 4096,
                 messages = new[]
                 {
                     new { role = "system", content = systemPrompt },
@@ -135,13 +139,20 @@ public sealed class SdAiService
             using var res = await _http.SendAsync(req);
             var body = await res.Content.ReadAsStringAsync();
             if (!res.IsSuccessStatusCode)
-                return (null, model, $"AI servis hatası ({(int)res.StatusCode}): {body[..Math.Min(body.Length, 400)]}");
+                return (null, model, $"AI servis hatası ({(int)res.StatusCode}): {body[..Math.Min(body.Length, 500)]}");
 
             using var doc = JsonDocument.Parse(body);
-            var msgEl = doc.RootElement.GetProperty("choices")[0].GetProperty("message");
-            var ans = msgEl.TryGetProperty("content", out var cp) ? cp.GetString() : null;
-            if (!string.IsNullOrWhiteSpace(ans))
-                ans = Regex.Replace(ans, @"<think>.*?</think>", "", RegexOptions.Singleline).Trim();
+            var (ans, finishReason) = ExtractChatCompletionText(doc.RootElement);
+            if (string.IsNullOrWhiteSpace(ans))
+            {
+                var kisaHam = body.Length > 350 ? body[..350] + "…" : body;
+                return (
+                    null,
+                    $"{cfg.Provider}/{model}",
+                    $"AI modeli ({model}) boş yanıt döndürdü (finish_reason: {finishReason ?? "bilinmiyor"}). Ham özet: {kisaHam}"
+                );
+            }
+
             return (ans, $"{cfg.Provider}/{model}", null);
         }
         catch (Exception ex)
@@ -149,6 +160,114 @@ public sealed class SdAiService
             _logger.LogWarning(ex, "[SD AI] İstek hatası");
             return (null, cfg.Model, ex.Message);
         }
+    }
+
+    public static string? ExtractGeminiText(JsonElement root)
+    {
+        if (!root.TryGetProperty("candidates", out var cands) || cands.ValueKind != JsonValueKind.Array || cands.GetArrayLength() == 0)
+            return null;
+        if (!cands[0].TryGetProperty("content", out var content) || !content.TryGetProperty("parts", out var parts) || parts.ValueKind != JsonValueKind.Array)
+            return null;
+        var sb = new StringBuilder();
+        foreach (var p in parts.EnumerateArray())
+        {
+            if (p.TryGetProperty("thought", out var th) && th.ValueKind == JsonValueKind.True) continue;
+            if (p.TryGetProperty("text", out var tx) && tx.ValueKind == JsonValueKind.String)
+                sb.Append(tx.GetString());
+        }
+        return CleanThinkTags(sb.ToString());
+    }
+
+    public static (string? text, string? finishReason) ExtractChatCompletionText(JsonElement root)
+    {
+        if (!root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0)
+            return (null, null);
+
+        var choice = choices[0];
+        var finishReason = choice.TryGetProperty("finish_reason", out var fr) && fr.ValueKind == JsonValueKind.String
+            ? fr.GetString()
+            : null;
+
+        string? contentText = null;
+        string? reasoningText = null;
+
+        if (choice.TryGetProperty("message", out var msgEl) && msgEl.ValueKind == JsonValueKind.Object)
+        {
+            if (msgEl.TryGetProperty("content", out var cp))
+            {
+                if (cp.ValueKind == JsonValueKind.String)
+                {
+                    contentText = cp.GetString();
+                }
+                else if (cp.ValueKind == JsonValueKind.Array)
+                {
+                    var textParts = new List<string>();
+                    var reasonParts = new List<string>();
+                    foreach (var item in cp.EnumerateArray())
+                    {
+                        if (item.ValueKind == JsonValueKind.String)
+                        {
+                            var sv = item.GetString();
+                            if (!string.IsNullOrWhiteSpace(sv)) textParts.Add(sv);
+                            continue;
+                        }
+                        if (item.ValueKind != JsonValueKind.Object) continue;
+                        var partType = item.TryGetProperty("type", out var tp) && tp.ValueKind == JsonValueKind.String ? tp.GetString() ?? "" : "";
+                        var partTxt = item.TryGetProperty("text", out var txp) && txp.ValueKind == JsonValueKind.String
+                            ? txp.GetString()
+                            : (item.TryGetProperty("content", out var cxp) && cxp.ValueKind == JsonValueKind.String ? cxp.GetString() : null);
+                        if (string.IsNullOrWhiteSpace(partTxt)) continue;
+                        if (partType.Contains("reason", StringComparison.OrdinalIgnoreCase) || partType.Contains("think", StringComparison.OrdinalIgnoreCase))
+                            reasonParts.Add(partTxt);
+                        else
+                            textParts.Add(partTxt);
+                    }
+                    if (textParts.Count > 0) contentText = string.Join("\n", textParts);
+                    if (reasonParts.Count > 0) reasoningText = string.Join("\n", reasonParts);
+                }
+            }
+
+            // vLLM / DeepSeek / GPT-OSS / Qwen3 reasoning alanları (content null geldiyse yedek olarak oku)
+            foreach (var rKey in new[] { "reasoning_content", "reasoning", "thought" })
+            {
+                if (!string.IsNullOrWhiteSpace(reasoningText)) break;
+                if (msgEl.TryGetProperty(rKey, out var rp) && rp.ValueKind == JsonValueKind.String)
+                    reasoningText = rp.GetString();
+            }
+        }
+        else if (choice.TryGetProperty("text", out var tp) && tp.ValueKind == JsonValueKind.String)
+        {
+            contentText = tp.GetString();
+        }
+
+        var cleaned = CleanThinkTags(contentText);
+        if (!string.IsNullOrWhiteSpace(cleaned))
+            return (cleaned, finishReason);
+
+        // Model tüm çıktısını reasoning_content içine yazıp content=null bıraktıysa çökme; düşünce çıktısını anlaşılır notla sun
+        var cleanedReasoning = CleanThinkTags(reasoningText);
+        if (!string.IsNullOrWhiteSpace(cleanedReasoning))
+        {
+            var prefix = finishReason == "length"
+                ? "> ⚠️ **Not:** Seçili akıl yürütme (reasoning) modeli token sınırına ulaştığı için nihai özet yerine modelin analiz notları aşağıda gösterilmiştir:\n\n"
+                : "";
+            return (prefix + cleanedReasoning, finishReason);
+        }
+
+        return (null, finishReason);
+    }
+
+    private static string? CleanThinkTags(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        // Kapanmış <think>...</think> bloklarını temizle
+        var stripped = Regex.Replace(raw, @"<think>[\s\S]*?</think>", "", RegexOptions.IgnoreCase).Trim();
+        if (!string.IsNullOrWhiteSpace(stripped))
+            return stripped;
+
+        // Eğer kapanmamış tek bir <think> varsa (token sınırında kesildiyse), etiketi kaldırıp kalan metni koru
+        var fallback = Regex.Replace(raw, @"</?think>", "", RegexOptions.IgnoreCase).Trim();
+        return string.IsNullOrWhiteSpace(fallback) ? null : fallback;
     }
 
     /// <summary>.docx veya .txt dosyasından düz metin çıkarır (Sözleşme ↔ Talep kıyaslaması için).</summary>
