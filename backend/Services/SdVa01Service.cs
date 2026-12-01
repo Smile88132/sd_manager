@@ -602,10 +602,10 @@ public sealed class SdVa01Service
 
 ZORUNLU KURALLAR:
 1. HİÇBİR KOŞULDA KAYDETME İŞLEMİ YAPMA! (`sendVKey(11)`, `tbar[0]/btn[11]`, `=SICH`, `=SAVE`, `=BUCH`, `/S` KESİNLİKLE YASAKTIR! Sistem bunları güvenlik duvarında reddeder.)
-2. ÖNCELİK SIRASI ZORUNLUDUR: Her zaman ÖNCE tüm Başlık (Header) verileri ve Başlık Eksiklik Günlüğü eksiksiz tamamlanmalı, EN SON Kalem (Item) verileri tek tek girilmelidir!
-3. EKSİKLİK GÜNLÜĞÜ AÇMA KURALI: `okcd` alanına ASLA `'=AUFB'` veya `'=KAUF'` YAZMA (`V0104: Talep edilen işlev burada kullanılamaz` hatası üretir)! Eksiklik günlüğünü her zaman üst menü `Düzenle -> Eksiklik günlüğü` (`mbar/menu[1]`) veya `Ctrl+F8` (`sendVKey(32)`) kullanan `open_incompletion_log(session)` ile aç ve `'Verileri tamamla'` butonuyla eksikleri doldur.
-4. KULLANILABİLİRLİK KONTROLÜ (ATP / `SAPLATPC`): `va01_helpers` içindeki çok kademeli `dismiss_popups_and_atp` yardımcısını kullanmaya devam et (`va01_helpers.py` aynı klasörde hazırdır, onu yeniden yazma; yalnızca `va01_fill.py` dosyasını tam haliyle döndür).
-5. Betik `sys.stdin` üzerinden JSON okumaya ve bitişte `make_result` ile tek satır `RESULT_JSON:` + JSON basmaya devam etmelidir.
+2. BAŞLIK EKSİKLERİ DOLMADAN KALEM GİRME: Müşteri (`Son Kullanıcı Müşt.`), `Aselsan sözleşme no`, `S.Ö. CRM Belge No`, `Fatura Tipi`, `Orjinal Sözleşme tutarı`, `Sözleşme Başlangıcı`, `Sözleşme bitiş trh.` ve `Szl. İmza Tarihi` başlık eksikleri tamamen dolmadan KESİNLİKLE kalem verilerini doldurma (`kalan_baslik` varsa dur)!
+3. F4 MÜŞTERİ ARAMA: F4 `Müşteriler (genel)` penceresinde 1. satırda değil, her zaman 4. satırdaki `Ad` alanında (`txtG_SELFLD_TAB-LOW[3,24]`) arama yapılır (`va01_helpers.resolve_customer_via_f4`).
+4. EKSİKLİK GÜNLÜĞÜ AÇMA KURALI: `okcd` alanına ASLA `'=AUFB'` veya `'=KAUF'` YAZMA (`V0104` hatası üretir)! Eksiklik günlüğünü üst menü `Düzenle -> Eksiklik günlüğü` (`mbar/menu[1]`) veya `Ctrl+F8` (`sendVKey(32)`) kullanan `open_incompletion_log(session)` ile aç ve ALV Grid (`GuiShell` `SubType='GridView'`) üzerinde `'Verileri tamamla'` butonunu kullan.
+5. KULLANILABİLİRLİK KONTROLÜ (ATP / `SAPLATPC`): Kullanılabilirlik kontrolü ekranında doğrudan **Değiştir + F6 (`Shift+F6` = `sendVKey(18)` / `wnd[0]/tbar[1]/btn[18]`)** ile `'Kontrol etmeden devam et'` denilerek geçilir (`va01_helpers.dismiss_popups_and_atp` bunu otomatik yapar; `va01_helpers.py` dosyasını yeniden yazma, yalnızca `va01_fill.py` dosyasını tam haliyle döndür).
 6. Çıktı olarak açıklama metni yazma; SADECE güncellenmiş `va01_fill.py` Python betiğinin TAM HALİNİ tek bir ```python ... ``` bloğu içinde döndür.
 {(string.IsNullOrWhiteSpace(ekTalimat) ? "" : $"\nEK KULLANICI TALİMATI: {ekTalimat}\n")}
 ---
@@ -843,12 +843,12 @@ ZORUNLU KURALLAR:
         sb.AppendLine("          atpTry = atpTry + 1");
         sb.AppendLine("          Err.Clear");
         sb.AppendLine("          If atpTry = 1 Then");
+        sb.AppendLine("            ' Degistir + F6 (Shift+F6 = VKey 18) -> Kontrol etmeden devam et!");
+        sb.AppendLine("            session.findById(\"wnd[0]/tbar[1]/btn[18]\").press");
+        sb.AppendLine("            If Err.Number <> 0 Then Err.Clear : session.findById(\"wnd[0]\").sendVKey 18");
+        sb.AppendLine("          ElseIf atpTry = 2 Then");
         sb.AppendLine("            session.findById(\"wnd[0]/tbar[1]/btn[8]\").press");
         sb.AppendLine("            If Err.Number <> 0 Then Err.Clear : session.findById(\"wnd[0]\").sendVKey 8");
-        sb.AppendLine("          ElseIf atpTry = 2 Then");
-        sb.AppendLine("            session.findById(\"wnd[0]/tbar[1]/btn[6]\").press");
-        sb.AppendLine("            If Err.Number <> 0 Then Err.Clear : session.findById(\"wnd[0]/tbar[1]/btn[7]\").press");
-        sb.AppendLine("            If Err.Number <> 0 Then Err.Clear : session.findById(\"wnd[0]/tbar[1]/btn[5]\").press");
         sb.AppendLine("          Else");
         sb.AppendLine("            session.findById(\"wnd[0]\").sendVKey 3");
         sb.AppendLine("          End If");
@@ -872,7 +872,8 @@ ZORUNLU KURALLAR:
         sb.AppendLine("    Set ch = container.Children(CLng(idx))");
         sb.AppendLine("    If Err.Number = 0 Then");
         sb.AppendLine("      If InStr(UCase(ch.Name), \"G_SELFLD_TAB-LOW\") > 0 Then");
-        sb.AppendLine("        If Right(ch.Id, 3) = \",3]\" Or Right(ch.Id, 4) = \", 3]\" Then");
+        sb.AppendLine("        ' 4. satir (0-tabanli index 3 -> txtG_SELFLD_TAB-LOW[3,24] = Ad alani!)");
+        sb.AppendLine("        If InStr(UCase(ch.Id), \"G_SELFLD_TAB-LOW[3,\") > 0 Then");
         sb.AppendLine("          ch.text = searchPat");
         sb.AppendLine("          SetAdInContainer = True");
         sb.AppendLine("        Else");

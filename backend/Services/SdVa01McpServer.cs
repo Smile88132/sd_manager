@@ -530,8 +530,9 @@ public sealed class SdVa01McpServer
 
 ## 1. KESİN GÜVENLİK VE ÖNCELİK KURALLARI
 - **KAYIT YASAĞI**: Siparişi kaydetmek HİÇBİR KOŞULDA YASAKTIR! `sendVKey(11)` (Ctrl+S), `wnd[0]/tbar[0]/btn[11]`, `okcd = '/S'` / `'=SICH'` / `'=SAVE'` / `'=BUCH'`, `mbar/menu[0]/menu[5]` ASLA KULLANILAMAZ!
-- **ÖNCE BAŞLIK -> EN SON KALEMLER**: Her zaman ÖNCE tüm Başlık verileri (Organizasyon -> Muhataplar -> Genel Bakış Başlık Alanları -> `Düzenle -> Eksiklik günlüğü (Ctrl+F8)` ile Başlık Eksikliklerinin Tamamlanması) bitirilmeli, EN SON Kalemler tek tek girilmelidir!
-- **KULLANILABİLİRLİK KONTROLÜ (ATP / `SAPLATPC`)**: Kalem girişinde açılan `SAPLATPC` / `SAPLATP4` Kullanılabilirlik Kontrolü ekranlarında sade `Enter` (`sendVKey(0)`) ekranı kapatmaz, takılı bırakır! Mutlaka kademeli olarak `wnd[0]/tbar[1]/btn[8]` (`sendVKey(8)` Devam) -> `btn[6]` (Bir defada teslimat) -> `btn[7]` (Tam teslimat) -> `btn[5]` (Teslimat önerisi) -> `sendVKey(3)` (F3 Geri) kullanılmalıdır.
+- **8 BAŞLIK EKSİĞİ DOLMADAN KALEM GİRME**: `Müşteri` (Son Kullanıcı Müşt.), `Aselsan sözleşme no`, `S.Ö. CRM Belge No`, `Fatura tipi`, `Orjinal sözleşme tutarı`, `Sözleşme başlangıcı`, `Sözleşme bitiş trh.` ve `Szl.imza tarihi` alanları Eksiklik Günlüğünde tamamen dolmadan KESİNLİKLE kalem verileri girilmez!
+- **F4 MÜŞTERİ ARAMA (4. SATIR 'AD')**: F4 `Müşteriler (genel)` penceresinde 1. satırda (`[0,24]`) değil, 4. satırdaki `Ad` kutusunda (`txtG_SELFLD_TAB-LOW[3,24]`) arama yapılır!
+- **KULLANILABİLİRLİK KONTROLÜ (ATP / `SAPLATPC` -> DEĞİŞTİR + F6)**: Kalem girişinde açılan `SAPLATPC` Kullanılabilirlik Kontrolü ekranında kontrolü boşverip doğrudan **Değiştir + F6 (`Shift+F6` = `sendVKey(18)` / `wnd[0]/tbar[1]/btn[18]` = 'Kontrol etmeden devam et')** ile geçilir!
 - Betik tüm alanları doldurup eksiklik günlüğünü kontrol ettikten sonra VA01 Genel Bakış (`SAPMV45A`) ekranını açık bırakarak `RESULT_JSON:` dönmelidir.
 
 ## 2. Başlangıç Ekranı (`/nVA01` — SAPMV45A 0101)

@@ -280,7 +280,7 @@ def set_by_field_name(session, field_names: list[str], val: str) -> bool:
     targets = {fn.upper() for fn in field_names}
     try:
         usr = session.findById("wnd[0]/usr")
-        for c in collect_controls(usr, max_depth=8):
+        for c in collect_controls(usr, max_depth=9):
             try:
                 cname = str(getattr(c, "Name", "") or "").upper()
                 cid = str(getattr(c, "Id", "") or "")
@@ -293,6 +293,86 @@ def set_by_field_name(session, field_names: list[str], val: str) -> bool:
     except Exception:
         pass
     return False
+
+
+def is_alv_grid_control(c) -> bool:
+    try:
+        ctype = str(getattr(c, "Type", "") or "")
+        subtype = str(getattr(c, "SubType", "") or "")
+        return ctype == "GuiGridView" or (ctype == "GuiShell" and subtype == "GridView") or hasattr(c, "GetCellValue")
+    except Exception:
+        return False
+
+
+def extract_grid_columns(grid_ctrl) -> list[str]:
+    """pywin32 COM GuiCollection (ColumnOrder.Count / ColumnOrder(i)), liste veya metin formatından kolon adlarını çıkarır."""
+    col_order = getattr(grid_ctrl, "ColumnOrder", None)
+    if col_order is None:
+        return []
+    try:
+        cnt = int(getattr(col_order, "Count", -1))
+        if cnt >= 0:
+            cols: list[str] = []
+            for i in range(cnt):
+                try:
+                    cols.append(str(col_order(i)).strip())
+                except Exception:
+                    try:
+                        cols.append(str(col_order.Item(i)).strip())
+                    except Exception:
+                        continue
+            return [x for x in cols if x]
+    except Exception:
+        pass
+    if isinstance(col_order, (list, tuple)):
+        return [str(x).strip() for x in col_order if str(x).strip()]
+    raw = str(col_order).strip()
+    if raw.startswith("<COMObject"):
+        return []
+    return [col.strip() for col in re.split(r"[;\t,]+", raw) if col.strip()]
+
+
+def find_input_by_screen_label(session, label_keywords: tuple[str, ...]):
+    """
+    Açık wnd[0]/usr ekranında (örn. Ek Veriler B / Sözleşme / Satış sekmesi) solundaki GuiLabel metni
+    label_keywords ile eşleşen düzenlenebilir alanı (GuiTextField / GuiCTextField / GuiComboBox) bulur.
+    """
+    try:
+        usr = session.findById("wnd[0]/usr")
+    except Exception:
+        return None
+
+    ctrls = collect_controls(usr, max_depth=10)
+    labels: list[tuple[int, int, str, object]] = []
+    inputs: list[tuple[int, int, object]] = []
+
+    for c in ctrls:
+        try:
+            ctype = str(getattr(c, "Type", "") or "")
+            top = int(getattr(c, "ScreenTop", 0) or 0)
+            left = int(getattr(c, "ScreenLeft", 0) or 0)
+            if ctype == "GuiLabel":
+                ltxt = norm_compare(str(getattr(c, "Text", "") or ""))
+                if ltxt:
+                    labels.append((top, left, ltxt, c))
+            elif ctype in ("GuiTextField", "GuiCTextField", "GuiComboBox") and getattr(c, "Changeable", True):
+                inputs.append((top, left, c))
+        except Exception:
+            continue
+
+    for l_top, l_left, l_txt, _ in labels:
+        if not any(kw in l_txt for kw in label_keywords):
+            continue
+        if l_top > 0:
+            same_row = [
+                (abs(i_top - l_top), i_left - l_left, inp)
+                for i_top, i_left, inp in inputs
+                if abs(i_top - l_top) <= 10 and i_left >= l_left - 5
+            ]
+            if same_row:
+                same_row.sort(key=lambda x: (x[0], x[1]))
+                return same_row[0][2]
+    return None
 
 
 def format_sap_dec(val_str: str) -> str:
@@ -374,43 +454,47 @@ def is_atp_screen(session) -> tuple[bool, str, str]:
 
 
 def _resolve_atp_screen_step(session, same_atp_attempt: int) -> str:
+    """
+    KKP CANLI Kullanılabilirlik Kontrolü (SAPLATPC) Çözücüsü:
+    1. Deneme (BİRİNCİL): Değiştir + F6 (Shift+F6 = VKey 18 / wnd[0]/tbar[1]/btn[18]) -> 'Kontrol etmeden devam et'!
+    2. Deneme (Yedek): Tam stok varsa ve Shift+F6 pasifse F8 (btn[8] = Devam) veya teslimat önerisi (btn[6]/btn[7]/btn[5])
+    3. Deneme: F3 (Geri / sendVKey 3)
+    4. Deneme+: F12 (İptal / sendVKey 12)
+    """
     if same_atp_attempt <= 1:
-        for btn_id in ("wnd[0]/tbar[1]/btn[8]", "wnd[0]/usr/btnPB_WEITER", "wnd[0]/tbar[1]/btn[5]"):
-            try:
-                b = session.findById(btn_id)
-                if getattr(b, "Changeable", True):
-                    b.press()
-                    return btn_id
-            except Exception:
-                continue
-
+        # Önce tbar[1] içinde 'Kontrol etmeden devam et' / btn[18] (Değiştir+F6) butonunu dene
         try:
-            for bar_path in ("wnd[0]/tbar[1]", "wnd[0]/usr"):
-                container = session.findById(bar_path)
-                for c in collect_controls(container, max_depth=4):
-                    if str(getattr(c, "Type", "") or "") != "GuiButton":
-                        continue
-                    lbl = norm_compare(f"{getattr(c, 'Text', '')} {getattr(c, 'Tooltip', '')} {getattr(c, 'Name', '')}")
-                    if any(k in lbl for k in ("DEVAM", "DEVRAL", "ONERISI", "WEITER", "CONTINUE", "COPY")):
-                        cid = str(getattr(c, "Id", "") or "")
-                        c.press()
-                        return cid or "GuiButton(Devam)"
+            b18 = session.findById("wnd[0]/tbar[1]/btn[18]")
+            if getattr(b18, "Changeable", True):
+                b18.press()
+                return "wnd[0]/tbar[1]/btn[18] [Değiştir+F6 Kontrol Etmeden Devam]"
         except Exception:
             pass
 
-        session.findById("wnd[0]").sendVKey(8)
-        return "wnd[0].sendVKey(8) [F8-Devam]"
+        try:
+            tbar1 = session.findById("wnd[0]/tbar[1]")
+            for b_idx in range(int(getattr(tbar1.Children, "Count", 0))):
+                btn = tbar1.Children(b_idx)
+                lbl = norm_compare(f"{getattr(btn, 'Text', '')} {getattr(btn, 'Tooltip', '')}")
+                if any(k in lbl for k in ("KONTROL ETMEDEN", "TEYIT ETMEDEN", "WITHOUT CONFIRM", "UNCONFIRM")):
+                    cid = str(getattr(btn, "Id", "") or "tbar[1]/KontrolEtmedenDevam")
+                    btn.press()
+                    return f"{cid} [Değiştir+F6]"
+        except Exception:
+            pass
+
+        # Doğrudan Değiştir + F6 (Shift+F6 = SAP VKey 18) kısayolunu gönder!
+        session.findById("wnd[0]").sendVKey(18)
+        return "wnd[0].sendVKey(18) [Değiştir+F6 Kontrol Etmeden Devam]"
 
     if same_atp_attempt == 2:
         for btn_id in (
+            "wnd[0]/tbar[1]/btn[8]",
             "wnd[0]/tbar[1]/btn[6]",
             "wnd[0]/tbar[1]/btn[7]",
             "wnd[0]/tbar[1]/btn[5]",
+            "wnd[0]/usr/btnPB_WEITER",
             "wnd[0]/usr/btnBUT1",
-            "wnd[0]/usr/btnBUT2",
-            "wnd[0]/usr/btnBUT3",
-            "wnd[0]/usr/btnPUSH1",
-            "wnd[0]/tbar[0]/btn[0]",
         ):
             try:
                 b = session.findById(btn_id)
@@ -419,6 +503,8 @@ def _resolve_atp_screen_step(session, same_atp_attempt: int) -> str:
                     return btn_id
             except Exception:
                 continue
+        session.findById("wnd[0]").sendVKey(8)
+        return "wnd[0].sendVKey(8) [F8-Devam]"
 
     if same_atp_attempt == 3:
         try:
@@ -478,7 +564,7 @@ def dismiss_popups_and_atp(session, max_steps: int = 30, adim: str = "") -> list
 
                 candidate_btns: list[str] = []
                 if "KULLANILABILIRLIK" in tnorm_w or "AVAILABILITY" in tnorm_w or "TESLIMAT" in tnorm_w:
-                    candidate_btns.extend([f"{wnd_name}/tbar[0]/btn[8]", f"{wnd_name}/usr/btnPB_WEITER", f"{wnd_name}/usr/btnBUT1"])
+                    candidate_btns.extend([f"{wnd_name}/tbar[0]/btn[18]", f"{wnd_name}/tbar[1]/btn[18]", f"{wnd_name}/tbar[0]/btn[8]", f"{wnd_name}/usr/btnPB_WEITER"])
 
                 if same_popup_attempt == 1:
                     candidate_btns.extend([f"{wnd_name}/tbar[0]/btn[0]", f"{wnd_name}/usr/btnSPOP-OPTION1", f"{wnd_name}/usr/btnBUTTON_1", f"{wnd_name}/tbar[0]/btn[8]"])
@@ -627,55 +713,73 @@ def _build_ad_candidates(customer_name: str, max_len: int = 25) -> list[str]:
 
 
 def _find_ad_input_in_f4(w1):
-    ctrls = collect_controls(w1)
-    low_fields: list[tuple[int, int, object]] = []
-    labels_by_row: dict[int, list[str]] = {}
+    """
+    SAP F4 'Müşteriler (genel)' penceresinde (SAPLSDH4:0220):
+    1. satır (index 0: txtG_SELFLD_TAB-LOW[0,24] = Arama kavramı) DEĞİL,
+    4. satırdaki (index 3: txtG_SELFLD_TAB-LOW[3,24] = 'Ad') kutusunu bulur ve diğer satırları temizler!
+    """
+    ctrls = collect_controls(w1, max_depth=10)
+    # (screen_top, first_idx, second_idx, ctrl)
+    low_fields: list[tuple[int, int, int, object]] = []
+    labels: list[tuple[int, str]] = []
 
     for c in ctrls:
         try:
             cid = str(getattr(c, "Id", "") or "")
             cname = str(getattr(c, "Name", "") or "").upper()
             ctype = str(getattr(c, "Type", "") or "")
-            m = re.search(r"\[(\d+),\s*(\d+)\]$", cid)
-            if not m:
-                continue
-            col_idx, row_idx = int(m.group(1)), int(m.group(2))
+            top = int(getattr(c, "ScreenTop", 0) or 0)
+
             if "G_SELFLD_TAB-LOW" in cname:
-                low_fields.append((row_idx, col_idx, c))
+                m = re.search(r"\[(\d+),\s*(\d+)\]$", cid)
+                idx1 = int(m.group(1)) if m else 99
+                idx2 = int(m.group(2)) if m else 99
+                low_fields.append((top, idx1, idx2, c))
             elif ctype == "GuiLabel":
                 txt = str(getattr(c, "Text", "") or "").strip().rstrip(":")
                 if txt:
-                    labels_by_row.setdefault(row_idx, []).append(txt)
+                    labels.append((top, txt))
         except Exception:
             continue
 
     if not low_fields:
         return None
 
-    low_fields.sort(key=lambda x: (x[0], x[1]))
-    for _, _, fobj in low_fields:
+    # Ekran Y koordinatı varsa Y'ye göre, yoksa SAP'nin G_SELFLD_TAB-LOW[satır_no, 24] indeksine göre yukarıdan aşağı sırala
+    has_distinct_tops = len({x[0] for x in low_fields if x[0] > 0}) >= 2
+    if has_distinct_tops:
+        low_fields.sort(key=lambda x: (x[0], x[1], x[2]))
+    else:
+        low_fields.sort(key=lambda x: (x[1], x[2]))
+
+    # Önce TÜM arama satırlarını (özellikle 1. satır 'Arama kavramı'nı!) temizle
+    for _, _, _, fobj in low_fields:
         try:
             if getattr(fobj, "Changeable", True) and str(getattr(fobj, "Text", "") or ""):
                 fobj.text = ""
         except Exception:
             pass
 
-    exact_ad_labels = {"ad", "ad 1", "name", "name 1", "müşteri adı", "firma adı"}
-    for row_idx, _, fobj in low_fields:
-        row_lbls = [lbl.lower() for lbl in labels_by_row.get(row_idx, [])]
-        if any(lbl in exact_ad_labels for lbl in row_lbls):
+    # 1. Öncelik: Doğrudan 4. satır ID'si -> txtG_SELFLD_TAB-LOW[3,24] (0-tabanlı 3 = 4. satır 'Ad')
+    for _, idx1, _, fobj in low_fields:
+        if idx1 == 3:
             return fobj
 
-    for row_idx, _, fobj in low_fields:
-        row_lbls = [lbl.lower() for lbl in labels_by_row.get(row_idx, [])]
-        if any(lbl.startswith("ad") and not lbl.startswith("ara") and not lbl.startswith("adr") for lbl in row_lbls):
-            return fobj
+    # 2. Öncelik: Aynı ScreenTop hizasında 'Ad' / 'Name' etiketi olan satır (Arama kavramı hariç!)
+    if has_distinct_tops:
+        for f_top, _, _, fobj in low_fields:
+            row_lbls = [lbl.lower() for l_top, lbl in labels if l_top > 0 and abs(l_top - f_top) <= 6]
+            if any(
+                (lbl in ("ad", "ad 1", "name", "name 1", "müşteri adı") or (lbl.startswith("ad") and not lbl.startswith("ara") and not lbl.startswith("adr")))
+                for lbl in row_lbls
+            ):
+                return fobj
 
-    for row_idx, _, fobj in low_fields:
-        if row_idx == 3:
-            return fobj
+    # 3. Öncelik: Yukarıdan aşağı 4. kutu (index 3)
+    if len(low_fields) >= 4:
+        return low_fields[3][3]
 
-    return low_fields[0][2]
+    return low_fields[-1][3]
 
 
 def _select_best_f4_hit(session, customer_name: str) -> str:
@@ -701,7 +805,7 @@ def _select_best_f4_hit(session, customer_name: str) -> str:
     except Exception:
         return "__AUTO_CLOSED__"
 
-    ctrls = collect_controls(w1)
+    ctrls = collect_controls(w1, max_depth=10)
     for c in ctrls:
         try:
             if "G_SELFLD_TAB-LOW" in str(getattr(c, "Name", "") or "").upper():
@@ -711,12 +815,11 @@ def _select_best_f4_hit(session, customer_name: str) -> str:
 
     for c in ctrls:
         try:
-            if str(getattr(c, "Type", "") or "") == "GuiGridView":
+            if is_alv_grid_control(c):
                 row_count = int(getattr(c, "RowCount", 0))
                 if row_count <= 0:
                     return ""
-                raw_cols = str(getattr(c, "ColumnOrder", "") or "")
-                cols = [col.strip() for col in raw_cols.replace(";", "\t").split("\t") if col.strip()]
+                cols = extract_grid_columns(c)
                 best_row = 0
                 best_score = -1
                 best_kunnr = ""
@@ -730,8 +833,9 @@ def _select_best_f4_hit(session, customer_name: str) -> str:
                             v = ""
                         if v:
                             vals.append(v)
-                            if ("KUNNR" in col.upper() or v.isdigit()) and 4 <= len(v) <= 10 and v.isdigit():
-                                row_kunnr = v
+                            v_clean = v.lstrip("0") or v
+                            if ("KUNNR" in col.upper() or v.isdigit()) and 4 <= len(v_clean) <= 10 and v.isdigit():
+                                row_kunnr = v_clean
                     sc = score_text(" ".join(vals))
                     if sc > best_score:
                         best_score = sc

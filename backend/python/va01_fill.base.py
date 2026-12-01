@@ -3,18 +3,16 @@
 """
 UGES SD Kontrol — KKP CANLI SAP GUI VA01 Ana Otomasyon & Eksiklik Günlüğü Çözücü (ASLA KAYDETMEZ!)
 ==================================================================================================
-Çalışma Sırası:
-1. ÖNCE BAŞLIK:
-   - /nVA01 Organizasyon Ekranı (Tür, Satış Org, Dağıtım Knl, Bölüm, Satış Bürosu, Satış Grubu) -> Enter
-   - Sipariş Veren & Malı Teslim Alan (kod veya F4 'Ad' araması) -> Enter
-   - Genel Bakış Başlık Alanları (SAS No, SAS Trh, İstenen Tsl.Trh, Belge PB, Sözleşme Bşl/Bitiş, Ödeme Koşulu, Incoterms, Sipariş Nedeni) -> Enter
-   - Kalemlere geçmeden ÖNCE Menü 'Düzenle -> Eksiklik günlüğü (Ctrl+F8)' açılır;
-     'Verileri tamamla' ile tüm başlık eksikleri (Son Kullanıcı Müşt., Aselsan sözleşme no, S.Ö. CRM Belge No,
-     Fatura tipi, Orjinal sözleşme tutarı, Sözleşme başlangıcı, Sözleşme bitiş trh., Szl.imza tarihi vb.) tamamlanır ve Genel Bakış'a dönülür.
-2. EN SON KALEMLER:
-   - Kalemler tek tek boş satır bulunarak girilir; Kullanılabilirlik Kontrolü (ATP / SAPLATPC) ekranları çok kademeli geçilir;
-     aynı satıra Birim Fiyat, PB ve PYP Öğesi yazılır.
-3. Son Eksiklik Günlüğü (Ctrl+F8) kontrolü yapılır ve KESİNLİKLE KAYDETMEDEN açık bırakılır!
+Zorunlu Çalışma Kuralları:
+1. F4 Müşteri Arama: 'Müşteriler (genel)' penceresinde 1. satırda değil, doğrudan 4. satırdaki 'Ad' alanında (G_SELFLD_TAB-LOW[3,24]) arar.
+2. ÖNCE BAŞLIK & EKSİKLİK GÜNLÜĞÜ ZORUNLU KİLİDİ:
+   - Müşteri (Son Kullanıcı Müşt.), Aselsan sözleşme no, S.Ö. CRM Belge No, Fatura Tipi,
+     Orjinal Sözleşme tutarı, Sözleşme Başlangıcı, Sözleşme bitiş trh. ve Szl. İmza Tarihi
+     tamamen dolmadan KESİNLİKLE kalem verileri girilmez!
+3. EN SON KALEMLER & KULLANILABİLİRLİK KONTROLÜ (ATP):
+   - Başlık eksiksiz tamamlandıktan sonra kalemler girilir; Kullanılabilirlik Kontrolü (SAPLATPC) ekranında
+     doğrudan Değiştir + F6 (Shift+F6 = sendVKey(18) / btn[18]) ile 'Kontrol etmeden devam et' denilerek geçilir.
+4. HİÇBİR KOŞULDA KAYDETMEZ (SAP Save / Ctrl+S yasaktır).
 """
 from __future__ import annotations
 
@@ -32,11 +30,14 @@ from va01_helpers import (  # noqa: E402
     collect_controls,
     dismiss_popups_and_atp,
     ensure_va01_item_table,
+    extract_grid_columns,
     extract_kunnr_or_name,
     find_first,
+    find_input_by_screen_label,
     find_next_empty_item_row,
     format_sap_dec,
     get_or_open_session,
+    is_alv_grid_control,
     locate_entered_item_row,
     log,
     make_result,
@@ -62,14 +63,13 @@ def _is_on_incompletion_screen(session) -> bool:
 
 def open_incompletion_log(session, etiket: str = "Eksiklik Günlüğü") -> bool:
     """
-    VA01'de 'Düzenle -> Eksiklik günlüğü (Ctrl+F8)' ekranını =AUFB kullanmadan (V0104 hatası üretmeden)
-    doğrudan üst menüden veya Ctrl+F8 (VKey 32) kısayoluyla açar.
+    VA01'de 'Düzenle -> Eksiklik günlüğü (Ctrl+F8)' ekranını üst menüden veya Ctrl+F8 (VKey 32) ile açar.
     Dönüş: Eksiklik günlüğü ekranı açıldıysa True, 'Belge tamamlandı' (eksik yok) ise False.
     """
     if _is_on_incompletion_screen(session):
+        TELEMETRY.eksiklik_kontrol_edildi = True
         return True
 
-    # Durum çubuğunda önceki bir E/W kilidi varsa temizle
     if status_type(session) in ("E", "W"):
         try:
             session.findById("wnd[0]").sendVKey(0)
@@ -78,12 +78,9 @@ def open_incompletion_log(session, etiket: str = "Eksiklik Günlüğü") -> bool
             pass
 
     opened_action = ""
-
-    # 1. Yöntem: Üst Menü 'Düzenle' (mbar/menu[1]) -> 'Eksiklik günlüğü'
     try:
         mbar = session.findById("wnd[0]/mbar")
         m_cnt = int(getattr(mbar.Children, "Count", 0))
-        # Önce menu[1] (Düzenle), bulamazsa diğer menüleri tara
         menu_order = [1] + [i for i in range(m_cnt) if i != 1]
         for m_idx in menu_order:
             if m_idx >= m_cnt:
@@ -104,7 +101,6 @@ def open_incompletion_log(session, etiket: str = "Eksiklik Günlüğü") -> bool
     except Exception:
         pass
 
-    # 2. Yöntem: Ctrl+F8 (SAP GUI VKey 32 = Eksiklik günlüğü kısayolu)
     if not opened_action and not _is_on_incompletion_screen(session):
         try:
             session.findById("wnd[0]").sendVKey(32)
@@ -116,7 +112,6 @@ def open_incompletion_log(session, etiket: str = "Eksiklik Günlüğü") -> bool
     dismiss_popups_and_atp(session, max_steps=5, adim=f"{etiket} ({opened_action or 'Ctrl+F8'})")
 
     if status_type(session) == "E":
-        # V0104 vb. oluşursa Enter ile kilidi kaldır ki VA01 ekranı kilitli kalmasın
         TELEMETRY.record_sbar(session, f"{etiket} Menü Uyarı")
         try:
             session.findById("wnd[0]").sendVKey(0)
@@ -139,7 +134,8 @@ def open_incompletion_log(session, etiket: str = "Eksiklik Günlüğü") -> bool
 
 def _read_incompletion_rows(session) -> tuple[list[dict], object | None, str]:
     """
-    KKP CANLI 'Yarat Standart Satış: Eksiklik günlüğü' ekranındaki tabloyu ('Kalem' | 'Kısa tanım' | 'Eksik veriler') okur.
+    KKP CANLI 'Yarat Standart Satış: Eksiklik günlüğü' ekranındaki ALV Grid (GuiShell SubType=GridView / GuiGridView)
+    veya GuiTableControl içerisinden ('Kalem' | 'Kısa tanım' | 'Eksik veriler') satırlarını okur.
     """
     rows: list[dict] = []
     if not _is_on_incompletion_screen(session):
@@ -150,9 +146,73 @@ def _read_incompletion_rows(session) -> tuple[list[dict], object | None, str]:
     except Exception:
         return rows, None, ""
 
-    ctrls = collect_controls(w0_usr, max_depth=6)
+    # Splitter -> Container -> GuiShell (GridView) 6-10 seviye derinde olabildiği için max_depth=12!
+    ctrls = collect_controls(w0_usr, max_depth=12)
 
-    # 1) GuiTableControl (KKP CANLI standart Eksiklik günlüğü tablosu)
+    # 1) ALV Grid (GuiShell SubType='GridView' veya GuiGridView — KKP CANLI birincil Eksiklik Günlüğü yapısı!)
+    for c in ctrls:
+        try:
+            if not is_alv_grid_control(c):
+                continue
+            rc = int(getattr(c, "RowCount", 0) or 0)
+            cols = extract_grid_columns(c)
+            if rc <= 0 or not cols:
+                return [], c, "grid"
+
+            for r in range(min(rc, 50)):
+                col_vals: list[tuple[int, str, str]] = []
+                for c_idx, col in enumerate(cols):
+                    try:
+                        v = str(c.GetCellValue(r, col) or "").strip()
+                    except Exception:
+                        v = ""
+                    col_vals.append((c_idx, col, v))
+
+                non_empty = [(i, col, v) for i, col, v in col_vals if v and v.strip("0 ") != ""]
+                if not non_empty:
+                    continue
+
+                kalem_val = ""
+                kisa_tanim = ""
+                eksik_veri = ""
+                teknik_val = ""
+
+                for c_idx, col, v in col_vals:
+                    if not v:
+                        continue
+                    cu = col.upper()
+                    if any(k in cu for k in ("POSNR", "VBELP")) or c_idx == 0:
+                        if v.strip("0 ") != "":
+                            kalem_val = v
+                    elif any(k in cu for k in ("FDNAM", "FNAME")):
+                        teknik_val = v
+                    elif any(k in cu for k in ("FTEXT", "SCRTEXT", "DDTEXT", "STATXT")):
+                        eksik_veri = v
+                    elif any(k in cu for k in ("KTEXT", "VTEXT", "PARVW", "BEZEI")) or c_idx == 1:
+                        if not kisa_tanim:
+                            kisa_tanim = v
+                    elif not eksik_veri:
+                        eksik_veri = v
+
+                if not eksik_veri and not kisa_tanim:
+                    eksik_veri = " | ".join(v for _, _, v in non_empty)
+
+                birlesik = f"{kisa_tanim} - {eksik_veri}" if (kisa_tanim and eksik_veri) else (eksik_veri or kisa_tanim)
+                rows.append({
+                    "satir": r,
+                    "kalemNo": kalem_val or "Başlık",
+                    "kalem": kalem_val or "Başlık",
+                    "kisaTanim": kisa_tanim,
+                    "eksikVeri": eksik_veri,
+                    "alanTanimi": birlesik,
+                    "teknikAlan": teknik_val,
+                    "detay": " | ".join(v for _, _, v in col_vals if v),
+                })
+            return rows, c, "grid"
+        except Exception:
+            continue
+
+    # 2) Klasik GuiTableControl yedek desteği
     for c in ctrls:
         try:
             if str(getattr(c, "Type", "") or "") != "GuiTableControl":
@@ -182,7 +242,6 @@ def _read_incompletion_rows(session) -> tuple[list[dict], object | None, str]:
                 kisa_tanim = ""
                 eksik_veri = ""
                 teknik_val = ""
-
                 for col_i, cn, ct in col_cells:
                     if not ct:
                         continue
@@ -197,17 +256,14 @@ def _read_incompletion_rows(session) -> tuple[list[dict], object | None, str]:
                     elif col_i >= 2 and not eksik_veri:
                         eksik_veri = ct
 
-                if not eksik_veri and not kisa_tanim:
-                    eksik_veri = " | ".join(ct for _, _, ct in non_empty)
-
-                birlesik_tanim = f"{kisa_tanim} - {eksik_veri}" if (kisa_tanim and eksik_veri) else (eksik_veri or kisa_tanim)
+                birlesik = f"{kisa_tanim} - {eksik_veri}" if (kisa_tanim and eksik_veri) else (eksik_veri or kisa_tanim)
                 rows.append({
                     "satir": r,
                     "kalemNo": kalem_val or "Başlık",
                     "kalem": kalem_val or "Başlık",
                     "kisaTanim": kisa_tanim,
                     "eksikVeri": eksik_veri,
-                    "alanTanimi": birlesik_tanim,
+                    "alanTanimi": birlesik,
                     "teknikAlan": teknik_val,
                     "detay": " | ".join(ct for _, _, ct in col_cells if ct),
                 })
@@ -215,55 +271,20 @@ def _read_incompletion_rows(session) -> tuple[list[dict], object | None, str]:
         except Exception:
             continue
 
-    # 2) GuiGridView (ALV düzeni yedek desteği)
-    for c in ctrls:
-        try:
-            if str(getattr(c, "Type", "") or "") == "GuiGridView":
-                rc = int(getattr(c, "RowCount", 0) or 0)
-                raw_cols = str(getattr(c, "ColumnOrder", "") or "")
-                cols = [col.strip() for col in raw_cols.replace(";", "\t").split("\t") if col.strip()]
-                for r in range(min(rc, 40)):
-                    vals = []
-                    kalem_val = ""
-                    teknik_val = ""
-                    tanim_parcalari = []
-                    for col in cols:
-                        try:
-                            v = str(c.GetCellValue(r, col) or "").strip()
-                        except Exception:
-                            v = ""
-                        if not v:
-                            continue
-                        vals.append(v)
-                        cu = col.upper()
-                        if "POSNR" in cu:
-                            if v.strip("0 ") != "":
-                                kalem_val = v
-                        elif "FDNAM" in cu or "FNAME" in cu:
-                            teknik_val = v
-                        else:
-                            tanim_parcalari.append(v)
-                    if vals:
-                        tanim = " - ".join(tanim_parcalari) or " | ".join(vals)
-                        rows.append({
-                            "satir": r,
-                            "kalemNo": kalem_val or "Başlık",
-                            "kalem": kalem_val or "Başlık",
-                            "alanTanimi": tanim,
-                            "teknikAlan": teknik_val,
-                            "detay": " | ".join(vals),
-                        })
-                return rows, c, "grid"
-        except Exception:
-            continue
-
     return rows, None, ""
 
 
 def _press_verileri_tamamla(session, cur_ctrl, cur_kind: str, row_idx: int) -> bool:
-    """Eksiklik günlüğünde hedef satırı seçip 'Verileri tamamla' butonuna (veya F2) basar."""
+    """ALV Grid veya Table üzerinde yalnızca hedef satırı seçip 'Verileri tamamla' butonuna basar."""
     try:
-        if cur_kind == "table":
+        if cur_kind == "grid":
+            try:
+                cur_ctrl.clearSelection()
+            except Exception:
+                pass
+            cur_ctrl.currentCellRow = row_idx
+            cur_ctrl.selectedRows = str(row_idx)
+        elif cur_kind == "table":
             vis_rows = int(getattr(cur_ctrl, "VisibleRowCount", 15) or 15)
             for rr in range(min(vis_rows, 25)):
                 try:
@@ -277,49 +298,119 @@ def _press_verileri_tamamla(session, cur_ctrl, cur_kind: str, row_idx: int) -> b
                 except Exception:
                     continue
 
-            # Uygulama araç çubuğundaki 'Verileri tamamla' butonunu metninden bul (KKP CANLI 4. buton)
-            try:
-                tbar1 = session.findById("wnd[0]/tbar[1]")
-                for b_idx in range(int(getattr(tbar1.Children, "Count", 0))):
-                    btn = tbar1.Children(b_idx)
-                    lbl = norm_compare(f"{getattr(btn, 'Text', '')} {getattr(btn, 'Tooltip', '')}")
-                    if any(k in lbl for k in ("VERILERI TAMAMLA", "TAMAMLA", "COMPLETE")):
-                        btn.press()
-                        time.sleep(0.45)
-                        return True
-            except Exception:
-                pass
+        # 1. Öncelik: wnd[0]/tbar[1] üzerindeki 'Verileri tamamla' butonu (Görsel 2'deki 4. buton!)
+        try:
+            tbar1 = session.findById("wnd[0]/tbar[1]")
+            for b_idx in range(int(getattr(tbar1.Children, "Count", 0))):
+                btn = tbar1.Children(b_idx)
+                lbl = norm_compare(f"{getattr(btn, 'Text', '')} {getattr(btn, 'Tooltip', '')}")
+                if any(k in lbl for k in ("VERILERI TAMAMLA", "TAMAMLA", "COMPLETE")):
+                    btn.press()
+                    time.sleep(0.45)
+                    return True
+        except Exception:
+            pass
 
-            session.findById("wnd[0]").sendVKey(2)
-            time.sleep(0.45)
-            return True
-
-        if cur_kind == "grid":
-            cur_ctrl.currentCellRow = row_idx
-            cur_ctrl.selectedRows = str(row_idx)
+        # 2. Öncelik: F2 (sendVKey 2) veya çift tıklama
+        session.findById("wnd[0]").sendVKey(2)
+        time.sleep(0.45)
+        if _is_on_incompletion_screen(session) and cur_kind == "grid":
             try:
                 cur_ctrl.doubleClickCurrentCell()
+                time.sleep(0.45)
             except Exception:
-                session.findById("wnd[0]").sendVKey(2)
-            time.sleep(0.45)
-            return True
+                pass
+        return not _is_on_incompletion_screen(session)
     except Exception:
-        pass
-    return False
+        return False
 
 
 def _calc_items_total(kalemler: list[dict]) -> str:
     total = 0.0
     for k in kalemler:
         try:
-            m = float(str(k.get("miktar") or "0").replace(".", "").replace(",", ".") if "," in str(k.get("miktar") or "") else str(k.get("miktar") or "0"))
-            f = float(str(k.get("birimFiyat") or "0").replace(".", "").replace(",", ".") if "," in str(k.get("birimFiyat") or "") else str(k.get("birimFiyat") or "0"))
+            m_raw = str(k.get("miktar") or "0")
+            f_raw = str(k.get("birimFiyat") or "0")
+            m = float(m_raw.replace(".", "").replace(",", ".") if "," in m_raw else m_raw)
+            f = float(f_raw.replace(".", "").replace(",", ".") if "," in f_raw else f_raw)
             total += m * f
         except Exception:
             continue
-    if total <= 0:
-        return ""
-    return format_sap_dec(f"{total:.2f}")
+    return format_sap_dec(f"{total:.2f}") if total > 0 else ""
+
+
+def _find_partner_cell_on_partner_screen(session, partner_keywords: tuple[str, ...] = ("SON KULLANICI",)):
+    """Başlık -> Muhataplar (tblSAPMV45ATCTRL_PE_PARTNER) ekranındaysak ilgili muhatap satırının 'Müşteri' hücresini bulur."""
+    try:
+        usr = session.findById("wnd[0]/usr")
+        for c in collect_controls(usr, max_depth=9):
+            if str(getattr(c, "Type", "") or "") != "GuiTableControl":
+                continue
+            cid = str(getattr(c, "Id", "") or "")
+            if "PARTNER" not in cid.upper():
+                continue
+            vis = int(getattr(c, "VisibleRowCount", 12) or 12)
+            cols = int(getattr(c.Columns, "Count", 0) or 0)
+            for r in range(min(vis, 20)):
+                row_txt = ""
+                partner_cell = None
+                for col_i in range(cols):
+                    try:
+                        cl = c.GetCell(r, col_i)
+                        cn = str(getattr(cl, "Name", "") or "").upper()
+                        ct = str(getattr(cl, "Text", "") or "").strip()
+                        ctype = str(getattr(cl, "Type", "") or "")
+                        if ctype == "GuiComboBox":
+                            ct = f"{ct} {getattr(cl, 'Key', '')}"
+                        row_txt += " " + norm_compare(ct)
+                        if ("PARTNER" in cn or "KUNNR" in cn) and "PARVW" not in cn and getattr(cl, "Changeable", True):
+                            partner_cell = cl
+                    except Exception:
+                        continue
+                if partner_cell is not None and any(kw in row_txt for kw in partner_keywords):
+                    return partner_cell
+    except Exception:
+        pass
+    return None
+
+
+def _opportunistic_fill_contract_screen(session, talep: dict, kalemler: list[dict], doldurulan: list[str]) -> int:
+    """
+    'Verileri tamamla' ile ASELSAN sözleşme / Ek Veriler B ekranına düşüldüğünde, aynı ekranda yer alan
+    diğer boş başlık eksik alanlarını da etiketlerinden bulup tek seferde doldurur.
+    """
+    filled_cnt = 0
+    orj_tutar = format_sap_dec(str(talep.get("orijinalSozlesmeTutari") or "")) or _calc_items_total(kalemler)
+    field_specs = [
+        (("ASELSAN SOZLESME", "SOZLESME NO"), str(talep.get("aselsanSozlesmeNo") or talep.get("sasNo") or "SS").strip(), "Aselsan sözleşme no"),
+        (("CRM BELGE", "S O CRM"), str(talep.get("crmTeklifNo") or "").strip(), "S.Ö. CRM Belge No"),
+        (("FATURA TIPI",), str(talep.get("faturaTipi") or "M").strip(), "Fatura tipi"),
+        (("ORJINAL SOZLESME", "ORIJINAL SOZLESME", "SOZLESME TUTAR"), orj_tutar, "Orjinal sözleşme tutarı"),
+        (("SOZLESME BASLANGIC", "SOZLESME BSL"), str(talep.get("sozlesmeBaslangic") or talep.get("sozlesmeImzaTarihi") or talep.get("sasTarihi") or "").strip(), "Sözleşme başlangıcı"),
+        (("SOZLESME BITIS", "SOZ BITIS"), str(talep.get("sozlesmeBitis") or talep.get("sozlesmeTeslimTarihi") or talep.get("istenenTeslimTarihi") or "").strip(), "Sözleşme bitiş trh."),
+        (("IMZA TARIH", "SZL IMZA"), str(talep.get("sozlesmeImzaTarihi") or talep.get("sozlesmeBaslangic") or talep.get("sasTarihi") or "").strip(), "Szl.imza tarihi"),
+    ]
+    for kw_tuple, val, label_tr in field_specs:
+        if not val:
+            continue
+        inp = find_input_by_screen_label(session, kw_tuple)
+        if inp is None:
+            continue
+        cur_txt = str(getattr(inp, "Text", "") or "").strip()
+        if not cur_txt and write_control_value(inp, val):
+            filled_cnt += 1
+            TELEMETRY.eksiklik_giderilen.append({
+                "kalem": "Başlık",
+                "alan": label_tr,
+                "alanTanimi": label_tr,
+                "teknikAlan": str(getattr(inp, "Name", "") or ""),
+                "girilenDeger": val,
+                "yazilanDeger": val,
+            })
+            tag = f"{label_tr}={val}"
+            if tag not in doldurulan:
+                doldurulan.append(tag)
+    return filled_cnt
 
 
 def _resolve_incompletion_value_and_fill(
@@ -329,15 +420,18 @@ def _resolve_incompletion_value_and_fill(
     talep: dict,
     kalemler: list[dict],
     sv_code: str,
+    doldurulan: list[str],
 ) -> tuple[bool, str]:
     """
-    'Verileri tamamla' sonrası odaklanan SAP alanını (ASELSAN özel Z-alanları, Son Kullanıcı Müşt. F4 araması
-    ve standart SAP alanları dahil) uygun değerle doldurur.
+    'Verileri tamamla' sonrası odaklanan SAP alanını (veya etiket eşleşmesiyle bulunan alanı) doldurur.
     """
+    # gf düzenlenebilir bir giriş kutusu değilse (sekme/tablo başlığına odaklandıysa) etiketten bul!
+    if gf is not None and str(getattr(gf, "Type", "") or "") not in ("GuiTextField", "GuiCTextField", "GuiComboBox"):
+        gf = None
+
     f_name = str(getattr(gf, "Name", "") or "").upper().strip() if gf is not None else str(hedef.get("teknikAlan") or "").upper()
     desc_norm = norm_compare(f"{hedef.get('kisaTanim', '')} {hedef.get('eksikVeri', '')} {hedef.get('alanTanimi', '')}")
 
-    # İlgili kalemi bul (kalem eksikliği ise)
     target_item: dict = kalemler[0] if kalemler else {}
     kh = re.sub(r"\D+", "", str(hedef.get("kalem") or "")).lstrip("0")
     if kh and kalemler:
@@ -347,44 +441,52 @@ def _resolve_incompletion_value_and_fill(
                 target_item = k
                 break
 
-    # 1) SON KULLANICI MÜŞTERİ / MUHATAP ALANI (Kodu yaz veya F4 'Ad' aramasıyla bul!)
+    # 1) SON KULLANICI MÜŞTERİ / MUHATAP ALANI ('Son Kullanıcı Müşt. - Müşteri')
     is_partner_field = (
         "SON KULLANICI" in desc_norm
-        or ("MUSTERI" in desc_norm and ("PARTNER" in f_name or "KUNNR" in f_name or "SON KULLANICI" in desc_norm))
+        or "MUSTERI" in desc_norm
         or "GVS_TC_DATA-REC-PARTNER" in f_name
     )
-    if is_partner_field and gf is not None:
-        raw_sk = str(talep.get("sonKullanici") or "").strip()
-        raw_sv = str(talep.get("siparisVeren") or "").strip()
-        sk_code, sk_name = extract_kunnr_or_name(raw_sk)
-        if not sk_code:
-            if not sk_name or norm_compare(sk_name) == norm_compare(raw_sv):
-                sk_code = sv_code
-            else:
-                sk_code = resolve_customer_via_f4(session, str(getattr(gf, "Id", "")), sk_name) or sv_code
-        if sk_code and write_control_value(gf, sk_code):
-            return True, sk_code
+    if is_partner_field:
+        target_partner_ctrl = gf if gf is not None else _find_partner_cell_on_partner_screen(session, ("SON KULLANICI",))
+        if target_partner_ctrl is not None:
+            raw_sk = str(talep.get("sonKullanici") or "").strip()
+            raw_sv = str(talep.get("siparisVeren") or "").strip()
+            sk_code, sk_name = extract_kunnr_or_name(raw_sk)
+            if not sk_code:
+                if not sk_name or norm_compare(sk_name) == norm_compare(raw_sv):
+                    sk_code = sv_code
+                else:
+                    sk_code = resolve_customer_via_f4(session, str(getattr(target_partner_ctrl, "Id", "")), sk_name) or sv_code
+            if sk_code and write_control_value(target_partner_ctrl, sk_code):
+                return True, sk_code
         return False, ""
 
-    # 2) ASELSAN KKP CANLI ÖZEL SÖZLEŞME / CRM / FATURA TİPİ BAŞLIK ALANLARI (Görsel 2'deki 8 Alan!)
+    # 2) 7 ASELSAN SÖZLEŞME / CRM / FATURA TİPİ / TARİH BAŞLIK ALANI + STANDART SAP ALANLARI
     val = ""
+    label_Sync: tuple[str, ...] = ()
+
     if "ASELSAN SOZLESME" in desc_norm or ("SOZLESME NO" in desc_norm and "CRM" not in desc_norm) or "SOZNO" in f_name:
         val = str(talep.get("aselsanSozlesmeNo") or talep.get("sasNo") or "SS").strip()
+        label_Sync = ("ASELSAN SOZLESME", "SOZLESME NO")
     elif "CRM" in desc_norm or "CRM" in f_name:
         val = str(talep.get("crmTeklifNo") or "").strip()
+        label_Sync = ("CRM BELGE", "S O CRM", "CRM")
     elif "FATURA TIPI" in desc_norm or "FATTIP" in f_name or "FKART" in f_name:
         val = str(talep.get("faturaTipi") or "M").strip()
+        label_Sync = ("FATURA TIPI",)
     elif "SOZLESME TUTAR" in desc_norm or "ORJINAL" in desc_norm or "ORIJINAL" in desc_norm or "TUTAR" in f_name:
-        raw_tutar = format_sap_dec(str(talep.get("orijinalSozlesmeTutari") or ""))
-        val = raw_tutar if raw_tutar else _calc_items_total(kalemler)
+        val = format_sap_dec(str(talep.get("orijinalSozlesmeTutari") or "")) or _calc_items_total(kalemler)
+        label_Sync = ("ORJINAL SOZLESME", "ORIJINAL SOZLESME", "SOZLESME TUTAR")
     elif "IMZA TARIH" in desc_norm or "IMZA" in f_name:
         val = str(talep.get("sozlesmeImzaTarihi") or talep.get("sozlesmeBaslangic") or talep.get("sasTarihi") or "").strip()
+        label_Sync = ("IMZA TARIH", "SZL IMZA")
     elif "SOZLESME BASLANGIC" in desc_norm or "SOZLESME BSL" in desc_norm or "GUEBG" in f_name or "VBEGDAT" in f_name:
         val = str(talep.get("sozlesmeBaslangic") or talep.get("sozlesmeImzaTarihi") or talep.get("sasTarihi") or "").strip()
+        label_Sync = ("SOZLESME BASLANGIC", "SOZLESME BSL")
     elif "SOZLESME BITIS" in desc_norm or "SOZ BITIS" in desc_norm or "GUEEN" in f_name or "VENDDAT" in f_name:
         val = str(talep.get("sozlesmeBitis") or talep.get("sozlesmeTeslimTarihi") or talep.get("istenenTeslimTarihi") or "").strip()
-
-    # 3) STANDART SAP BAŞLIK & KALEM ALANLARI
+        label_Sync = ("SOZLESME BITIS", "SOZ BITIS")
     elif "BSTKD" in f_name or "SAS NUM" in desc_norm:
         val = str(talep.get("sasNo") or talep.get("belgeNo") or "").strip()
     elif "BSTDK" in f_name or "SAS TARIH" in desc_norm:
@@ -412,23 +514,25 @@ def _resolve_incompletion_value_and_fill(
     elif "KBETR" in f_name or "NETPR" in f_name or "FIYAT" in desc_norm:
         val = format_sap_dec(str(target_item.get("birimFiyat") or ""))
 
-    if gf is not None and val and write_control_value(gf, val):
-        return True, val
+    target_ctrl = gf if gf is not None else (find_input_by_screen_label(session, label_Sync) if label_Sync else None)
+    wrote_main = bool(target_ctrl is not None and val and write_control_value(target_ctrl, val))
+
+    # Aynı ekrandaki diğer boş sözleşme/CRM alanlarını da tek seferde doldur!
+    extra_cnt = _opportunistic_fill_contract_screen(session, talep, kalemler, doldurulan)
+    if wrote_main or extra_cnt > 0:
+        return True, val or f"+{extra_cnt} alan"
+
     return False, ""
 
 
 def _advance_back_to_incompletion_log(session, adim_etiket: str) -> None:
-    """
-    'Verileri tamamla' ekranında alanı doldurduktan sonra:
-    Önce tbar[1]'de 'Sonraki veri' (F5) butonu varsa ona basar; yoksa Enter ile doğrulayıp Eksiklik günlüğüne döner.
-    """
     pressed_next = False
     try:
         tbar1 = session.findById("wnd[0]/tbar[1]")
         for b_idx in range(int(getattr(tbar1.Children, "Count", 0))):
             btn = tbar1.Children(b_idx)
             lbl = norm_compare(f"{getattr(btn, 'Text', '')} {getattr(btn, 'Tooltip', '')}")
-            if any(k in lbl for k in ("SONRAKI", "NEXT DATA", "TAMAMLA")):
+            if any(k in lbl for k in ("SONRAKI", "NEXT DATA")):
                 btn.press()
                 pressed_next = True
                 time.sleep(0.45)
@@ -442,9 +546,8 @@ def _advance_back_to_incompletion_log(session, adim_etiket: str) -> None:
 
     dismiss_popups_and_atp(session, max_steps=10, adim=adim_etiket)
 
-    # Eğer Enter sonrası hâlâ alt ekrandaysak ve sbar 'Belge tamamlandı' demediyse F3 veya Ctrl+F8 ile günlüğe dön
     sbar_norm = norm_compare(status_text(session))
-    if not _is_on_incompletion_screen(session) and "BELGE TAMAM" not in sbar_norm:
+    if not _is_on_incompletion_screen(session) and "BELGE TAMAM" not in sbar_norm and status_type(session) != "E":
         open_incompletion_log(session, adim_etiket)
 
 
@@ -456,30 +559,30 @@ def inspect_and_resolve_incompletion_log(
     doldurulan: list[str],
     uyarilar: list[str],
     scope: str = "all",
-) -> None:
+) -> list[dict]:
     """
-    Düzenle -> Eksiklik günlüğü (Ctrl+F8) ekranını açıp eksik alanları 'Verileri tamamla' ile doldurur.
-    scope='header' -> Kalemlere geçmeden ÖNCE tüm Başlık eksiklerini tamamlar.
-    scope='all'    -> Kalemler girildikten SONRA kalan tüm eksikleri tamamlar.
+    Düzenle -> Eksiklik günlüğü (Ctrl+F8) ekranını açıp eksik alanları 'Verileri tamamla' ile doldurur
+    ve geriye kalan (varsa) eksiklik satırlarını döner.
     """
     etiket = "Başlık Eksiklik Günlüğü" if scope == "header" else "Eksiklik Günlüğü"
+    kalan_liste: list[dict] = []
     try:
         has_log = open_incompletion_log(session, etiket)
         if not has_log:
             doldurulan.append(f"{etiket}=Tamam (Eksik Yok)")
             return_to_va01_overview(session)
-            return
+            return []
 
         ilk_rows, _, _ = _read_incompletion_rows(session)
         if not TELEMETRY.eksiklik_ilk or scope == "header":
             TELEMETRY.eksiklik_ilk = ilk_rows
         if not ilk_rows:
             return_to_va01_overview(session)
-            return
+            return []
 
         denenen_imzalar: set[str] = set()
 
-        for _ in range(min(len(ilk_rows) + 4, 18)):
+        for _ in range(min(len(ilk_rows) + 6, 20)):
             if not _is_on_incompletion_screen(session):
                 if not open_incompletion_log(session, etiket):
                     break
@@ -510,21 +613,24 @@ def inspect_and_resolve_incompletion_log(
             gf = getattr(session.ActiveWindow, "GuiFocus", None)
             f_name = str(getattr(gf, "Name", "") or "") if gf is not None else str(hedef.get("teknikAlan") or "")
 
-            wrote, used_val = _resolve_incompletion_value_and_fill(session, gf, hedef, talep, kalemler, sv_code)
+            wrote, used_val = _resolve_incompletion_value_and_fill(session, gf, hedef, talep, kalemler, sv_code, doldurulan)
             if wrote:
                 _advance_back_to_incompletion_log(session, f"{etiket} ({hedef.get('alanTanimi')})")
                 if status_type(session) != "E":
-                    TELEMETRY.eksiklik_giderilen.append({
+                    tag_item = {
                         "kalem": hedef.get("kalem"),
                         "alan": hedef.get("alanTanimi"),
                         "alanTanimi": hedef.get("alanTanimi"),
                         "teknikAlan": f_name,
                         "girilenDeger": used_val,
                         "yazilanDeger": used_val,
-                    })
-                    doldurulan.append(f"{hedef.get('alanTanimi')}={used_val}")
+                    }
+                    if not any(x.get("alanTanimi") == tag_item["alanTanimi"] for x in TELEMETRY.eksiklik_giderilen):
+                        TELEMETRY.eksiklik_giderilen.append(tag_item)
+                    tag = f"{hedef.get('alanTanimi')}={used_val}"
+                    if tag not in doldurulan:
+                        doldurulan.append(tag)
                 else:
-                    # Hatalı değer girildiyse alanı temizleyip F3 ile günlüğe geri dön
                     TELEMETRY.record_sbar(session, f"{etiket} Değer Hatası ({hedef.get('alanTanimi')})")
                     try:
                         session.findById("wnd[0]").sendVKey(12)
@@ -532,30 +638,32 @@ def inspect_and_resolve_incompletion_log(
                     except Exception:
                         pass
             else:
-                # Değeri bilinmeyen alandan F3 ile Eksiklik günlüğüne geri dön
                 try:
                     session.findById("wnd[0]").sendVKey(3)
                     time.sleep(0.35)
                 except Exception:
                     pass
 
-        # Son kalan eksikleri oku (yalnızca kalemler sonrası son kontrolde nihai listeyi yaz)
-        if scope == "all":
-            if _is_on_incompletion_screen(session) or open_incompletion_log(session, "Son Eksiklik Kontrolü"):
-                son_rows, _, _ = _read_incompletion_rows(session)
-                TELEMETRY.eksiklik_kalan = [{k: v for k, v in r.items() if k != "_sig"} for r in son_rows]
-                if TELEMETRY.eksiklik_kalan:
-                    ozet_str = ", ".join(f"{r.get('kalem')}: {r.get('alanTanimi')}" for r in TELEMETRY.eksiklik_kalan[:6])
-                    uyarilar.append(f"SAP Eksiklik Günlüğünde {len(TELEMETRY.eksiklik_kalan)} alan kaldı: {ozet_str}")
-                else:
-                    TELEMETRY.eksiklik_kalan = []
-            else:
-                TELEMETRY.eksiklik_kalan = []
+        # Kalan eksikleri doğrula
+        if _is_on_incompletion_screen(session) or open_incompletion_log(session, f"{etiket} Doğrulama"):
+            son_rows, _, _ = _read_incompletion_rows(session)
+            for r in son_rows:
+                kalem_digits = re.sub(r"\D+", "", str(r.get("kalem") or "")).lstrip("0")
+                if scope == "header" and kalem_digits != "":
+                    continue
+                kalan_liste.append({k: v for k, v in r.items() if k != "_sig"})
+
+        TELEMETRY.eksiklik_kalan = kalan_liste
+        if kalan_liste:
+            ozet_str = ", ".join(f"{r.get('kalem')}: {r.get('alanTanimi')}" for r in kalan_liste[:8])
+            uyarilar.append(f"{etiket} içinde {len(kalan_liste)} eksik alan kaldı: {ozet_str}")
 
         return_to_va01_overview(session)
+        return kalan_liste
     except Exception as ex:
         log(f"WARN: {etiket} kontrolünde uyarı: {ex}")
         return_to_va01_overview(session)
+        return kalan_liste
 
 
 def fill_va01(session, payload: dict) -> dict:
@@ -563,7 +671,6 @@ def fill_va01(session, payload: dict) -> dict:
     kalemler = payload.get("kalemler") or []
     doldurulan: list[str] = []
     uyarilar: list[str] = []
-    check_incompletion = bool(payload.get("checkIncompletionLog", True))
 
     try:
         session.findById("wnd[0]").maximize()
@@ -571,7 +678,7 @@ def fill_va01(session, payload: dict) -> dict:
         pass
 
     # =========================================================================
-    # BÖLÜM 1 (ÖNCELİKLİ): ÖNCE TÜM BAŞLIK VERİLERİ + BAŞLIK EKSİKLİK GÜNLÜĞÜ!
+    # BÖLÜM 1: ÖNCE TÜM BAŞLIK VERİLERİ + 8 EKSİKLİK GÜNLÜĞÜ ALANI TAMAMLANIR!
     # =========================================================================
     session.findById("wnd[0]/tbar[0]/okcd").text = "/nVA01"
     session.findById("wnd[0]").sendVKey(0)
@@ -606,7 +713,7 @@ def fill_va01(session, payload: dict) -> dict:
         err_org = status_text(session)
         return make_result(session, False, f"VA01 organizasyon ekranı hatası: {err_org}", doldurulan, [err_org], "sap_org_error")
 
-    # ── 1.2: Başlık Muhatapları (Sipariş Veren & Malı Teslim Alan) ──
+    # ── 1.2: Başlık Muhatapları (F4 aramasında doğrudan 4. satır 'Ad' alanında arar!) ──
     kuagv_ids = [
         "wnd[0]/usr/subSUBSCREEN_HEADER:SAPMV45A:4021/subPART-SUB:SAPMV45A:4701/ctxtKUAGV-KUNNR",
         "wnd[0]/usr/subSUBSCREEN_HEADER:SAPMV45A:4021/ctxtKUAGV-KUNNR",
@@ -625,11 +732,21 @@ def fill_va01(session, payload: dict) -> dict:
     if not sv_code and sv_name and kuagv_obj is not None:
         sv_code = resolve_customer_via_f4(session, kuagv_obj.Id, sv_name)
         if sv_code:
-            doldurulan.append(f"Sipariş Veren (F4)={sv_code}")
+            doldurulan.append(f"Sipariş Veren (F4-Ad)={sv_code}")
         else:
-            uyarilar.append(f"'{sv_name}' için F4 'Ad' aramasında müşteri kodu bulunamadı.")
+            uyarilar.append(f"'{sv_name}' için F4 4. satır 'Ad' aramasında müşteri kodu bulunamadı.")
     elif sv_code and set_if_exists(session, kuagv_ids, sv_code):
         doldurulan.append(f"Sipariş Veren={sv_code}")
+
+    if not sv_code:
+        return make_result(
+            session,
+            False,
+            "Sipariş Veren müşteri kodu çözümlenemediği için kalem girişine geçilmedi.",
+            doldurulan,
+            uyarilar,
+            "missing_sold_to",
+        )
 
     kuwev_obj = find_first(session, kuwev_ids)
     if not ta_code:
@@ -638,18 +755,17 @@ def fill_va01(session, payload: dict) -> dict:
         elif kuwev_obj is not None:
             ta_code = resolve_customer_via_f4(session, kuwev_obj.Id, ta_name)
             if ta_code:
-                doldurulan.append(f"Malı Teslim Alan (F4)={ta_code}")
+                doldurulan.append(f"Malı Teslim Alan (F4-Ad)={ta_code}")
 
-    if ta_code and set_if_exists(session, kuwev_ids, ta_code) and f"Malı Teslim Alan (F4)={ta_code}" not in doldurulan:
+    if ta_code and set_if_exists(session, kuwev_ids, ta_code) and f"Malı Teslim Alan (F4-Ad)={ta_code}" not in doldurulan:
         doldurulan.append(f"Malı Teslim Alan={ta_code}")
 
-    if sv_code:
-        session.findById("wnd[0]").sendVKey(0)
-        time.sleep(0.55)
-        dismiss_popups_and_atp(session, max_steps=10, adim="Başlık Muhatap Doğrulama")
-        if status_type(session) == "E":
-            err_msg = status_text(session)
-            return make_result(session, False, f"VA01 muhatap hatası: {err_msg}", doldurulan, [err_msg], "sap_header_error")
+    session.findById("wnd[0]").sendVKey(0)
+    time.sleep(0.55)
+    dismiss_popups_and_atp(session, max_steps=10, adim="Başlık Muhatap Doğrulama")
+    if status_type(session) == "E":
+        err_msg = status_text(session)
+        return make_result(session, False, f"VA01 muhatap hatası: {err_msg}", doldurulan, [err_msg], "sap_header_error")
 
     # ── 1.3: Genel Bakış Başlık & Satış Sekmesi Alanları ──
     sas_no = str(talep.get("sasNo") or "").strip()
@@ -712,22 +828,31 @@ def fill_va01(session, payload: dict) -> dict:
     ], siparis_nedeni, ["VBAK-AUGRU"]):
         doldurulan.append(f"Sip.Nedeni={siparis_nedeni}")
 
-    if sv_code:
-        session.findById("wnd[0]").sendVKey(0)
-        time.sleep(0.5)
-        dismiss_popups_and_atp(session, max_steps=10, adim="Başlık Verileri Doğrulama")
-        if status_type(session) == "E":
-            err_hdr = status_text(session)
-            return make_result(session, False, f"VA01 başlık verileri hatası: {err_hdr}", doldurulan, [err_hdr], "sap_header_error")
+    session.findById("wnd[0]").sendVKey(0)
+    time.sleep(0.5)
+    dismiss_popups_and_atp(session, max_steps=10, adim="Başlık Verileri Doğrulama")
+    if status_type(session) == "E":
+        err_hdr = status_text(session)
+        return make_result(session, False, f"VA01 başlık verileri hatası: {err_hdr}", doldurulan, [err_hdr], "sap_header_error")
 
-    # ── 1.4: KALEMLERE GEÇMEDEN ÖNCE BAŞLIK EKSİKLİK GÜNLÜĞÜ (Düzenle -> Eksiklik günlüğü / Ctrl+F8) ──
-    # Son Kullanıcı Müşt., Aselsan sözleşme no, S.Ö. CRM Belge No, Fatura tipi, Orjinal sözleşme tutarı,
-    # Sözleşme başlangıcı, Sözleşme bitiş trh., Szl.imza tarihi burada eksiksiz tamamlanır!
-    if sv_code and check_incompletion:
-        inspect_and_resolve_incompletion_log(session, talep, kalemler, sv_code, doldurulan, uyarilar, scope="header")
+    # ── 1.4: ZORUNLU BAŞLIK EKSİKLİK GÜNLÜĞÜ KİLİDİ (Dolmadan Kalemlere KESİNLİKLE Geçilmez!) ──
+    # Müşteri, Aselsan sözleşme no, S.Ö. CRM Belge No, Fatura Tipi, Orjinal Sözleşme tutarı,
+    # Sözleşme Başlangıcı, Sözleşme bitiş trh., Szl. İmza Tarihi burada eksiksiz doldurulur!
+    kalan_baslik = inspect_and_resolve_incompletion_log(session, talep, kalemler, sv_code, doldurulan, uyarilar, scope="header")
+    if kalan_baslik:
+        eksik_adlar = ", ".join(str(r.get("alanTanimi") or "-") for r in kalan_baslik[:8])
+        return make_result(
+            session,
+            ok=False,
+            mesaj=f"Başlık Eksiklik Günlüğündeki zorunlu alanlar ({eksik_adlar}) tamamlanmadan kalem verileri girilmedi!",
+            doldurulan=doldurulan,
+            uyarilar=uyarilar,
+            hata_kodu="header_incompletion_remaining",
+        )
 
     # =========================================================================
-    # BÖLÜM 2 (EN SON): BAŞLIK %100 BİTTİKTEN SONRA KALEM VERİLERİ GİRİLİR!
+    # BÖLÜM 2 (EN SON): TÜM BAŞLIK EKSİKLERİ BİTTİKTEN SONRA KALEMLER GİRİLİR!
+    # Kullanılabilirlik Kontrolünde Değiştir+F6 (VKey 18) ile kontrol etmeden devam edilir.
     # =========================================================================
     tbl, _, col_map = ensure_va01_item_table(session)
     if tbl is None:
@@ -783,42 +908,42 @@ def fill_va01(session, payload: dict) -> dict:
 
         kalem_yazilan += 1
 
-        if sv_code:
-            session.findById("wnd[0]").sendVKey(0)
-            time.sleep(0.55)
-            dismiss_popups_and_atp(session, max_steps=25, adim=f"Kalem #{idx + 1} ({malz}) & ATP")
+        session.findById("wnd[0]").sendVKey(0)
+        time.sleep(0.55)
+        # Kullanılabilirlik kontrolü açılırsa Değiştir + F6 (sendVKey 18) ile kontrol etmeden devam eder!
+        dismiss_popups_and_atp(session, max_steps=25, adim=f"Kalem #{idx + 1} ({malz}) & ATP (Değiştir+F6)")
 
-            if status_type(session) == "E":
-                err_item = status_text(session)
-                uyarilar.append(f"SAP Kalem #{idx + 1} ({malz}) Hatası: {err_item}")
-                return make_result(session, False, f"VA01 Kalem #{idx + 1} ({malz}) hatası: {err_item}", doldurulan, uyarilar, "sap_item_error")
+        if status_type(session) == "E":
+            err_item = status_text(session)
+            uyarilar.append(f"SAP Kalem #{idx + 1} ({malz}) Hatası: {err_item}")
+            return make_result(session, False, f"VA01 Kalem #{idx + 1} ({malz}) hatası: {err_item}", doldurulan, uyarilar, "sap_item_error")
 
-            fiyat = format_sap_dec(str(k.get("birimFiyat") or ""))
-            pb = str(k.get("paraBirimi") or "").strip()
-            pyp = str(k.get("pypOgesi") or "").strip()
-            ic_sip = str(k.get("icSiparis") or "").strip()
+        fiyat = format_sap_dec(str(k.get("birimFiyat") or ""))
+        pb = str(k.get("paraBirimi") or "").strip()
+        pyp = str(k.get("pypOgesi") or "").strip()
+        ic_sip = str(k.get("icSiparis") or "").strip()
 
-            if any([fiyat, pb, pyp, ic_sip]):
-                tbl2, col_map2, r2 = locate_entered_item_row(session, malz, abs_row)
-                if tbl2 is not None and r2 >= 0:
-                    degisti = False
-                    if fiyat and set_table_cell(session, col_map2, ["KOMV-KBETR", "RV45A-KBETR"], r2, fiyat):
-                        fiyat_yazilan += 1
-                        degisti = True
-                    if pb and set_table_cell(session, col_map2, ["KOMV-WAERS", "KOMV-KOEI1", "VBAP-WAERK"], r2, pb):
-                        degisti = True
-                    if pyp and set_table_cell(session, col_map2, ["VBAP-PS_PSP_PNR", "COBL-PS_POSID"], r2, pyp):
-                        pyp_yazilan += 1
-                        degisti = True
-                    if ic_sip and set_table_cell(session, col_map2, ["VBAP-AUFNR", "COBL-AUFNR"], r2, ic_sip):
-                        degisti = True
+        if any([fiyat, pb, pyp, ic_sip]):
+            tbl2, col_map2, r2 = locate_entered_item_row(session, malz, abs_row)
+            if tbl2 is not None and r2 >= 0:
+                degisti = False
+                if fiyat and set_table_cell(session, col_map2, ["KOMV-KBETR", "RV45A-KBETR"], r2, fiyat):
+                    fiyat_yazilan += 1
+                    degisti = True
+                if pb and set_table_cell(session, col_map2, ["KOMV-WAERS", "KOMV-KOEI1", "VBAP-WAERK"], r2, pb):
+                    degisti = True
+                if pyp and set_table_cell(session, col_map2, ["VBAP-PS_PSP_PNR", "COBL-PS_POSID"], r2, pyp):
+                    pyp_yazilan += 1
+                    degisti = True
+                if ic_sip and set_table_cell(session, col_map2, ["VBAP-AUFNR", "COBL-AUFNR"], r2, ic_sip):
+                    degisti = True
 
-                    if degisti:
-                        session.findById("wnd[0]").sendVKey(0)
-                        time.sleep(0.45)
-                        dismiss_popups_and_atp(session, max_steps=15, adim=f"Kalem #{idx + 1} Fiyat/PYP")
+                if degisti:
+                    session.findById("wnd[0]").sendVKey(0)
+                    time.sleep(0.45)
+                    dismiss_popups_and_atp(session, max_steps=15, adim=f"Kalem #{idx + 1} Fiyat/PYP")
 
-            next_scroll_hint = max(0, abs_row)
+        next_scroll_hint = max(0, abs_row)
 
     if fiyat_yazilan > 0 or pyp_yazilan > 0:
         doldurulan.append(f"Birim Fiyat={fiyat_yazilan}, PYP={pyp_yazilan}")
@@ -832,7 +957,7 @@ def fill_va01(session, payload: dict) -> dict:
         pass
 
     # ── BÖLÜM 3: Son Eksiklik Günlüğü Kontrolü (Kalem Eksikleri Dahil — KAYDETMEDEN!) ──
-    if sv_code and check_incompletion:
+    if bool(payload.get("checkIncompletionLog", True)):
         inspect_and_resolve_incompletion_log(session, talep, kalemler, sv_code, doldurulan, uyarilar, scope="all")
 
     kalan_eksik_sayisi = len(TELEMETRY.eksiklik_kalan)
@@ -843,7 +968,7 @@ def fill_va01(session, payload: dict) -> dict:
     ozet_mesaj = (
         f"VA01 dolduruldu (KAYDEDİLMEDİ) — SAP Eksiklik Günlüğünde {kalan_eksik_sayisi} eksik alan kaldı."
         if kalan_eksik_sayisi > 0
-        else "VA01 önce tüm başlık verileri (Eksiklik Günlüğü dahil), en son kalemler ve Kullanılabilirlik Kontrolü (ATP) ile eksiksiz dolduruldu (KAYDEDİLMEDİ)."
+        else "VA01 önce 8 başlık eksik alanı, ardından kalemler (Değiştir+F6 ATP geçişli) ile eksiksiz dolduruldu (KAYDEDİLMEDİ)."
     )
 
     # DİKKAT: HİÇBİR KOŞULDA KAYDETME (SAP Save / Ctrl+S YOK)!
